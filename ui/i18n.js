@@ -92,6 +92,7 @@ const S = {
   "group.membersN": ["{n} 个成员", "{n} member(s)"],
   "group.off": ["已停用", "off"],
   "group.memberOff": ["组内已关闭", "Off in group"],
+  "group.matched": ["模式匹配", "Pattern"],
   "group.keyAuto": ["自动", "auto"],
   "group.pick": ["选择路由组", "Pick a routing group"],
   "group.explain": ["路由组按成员逐个检测：每个成员用它在组里指定的密钥直连，各出一个结论。", "A routing group is checked member by member: each member is called directly with the key the group assigns it, and gets its own verdict."],

@@ -110,6 +110,7 @@ function openGroupCheckup(group) {
       h("span", { class: "name ellipsis", text: member.providerName || member.providerId || "?" }),
       h("span", { class: "mono ellipsis grow", text: member.model }),
       h("span", { class: "mono faint nowrap", text: member.keyHint || t("group.keyAuto") }),
+      member.matched ? h("span", { class: "chip", text: t("group.matched") }) : null,
       member.off ? h("span", { class: "chip off", text: t("group.memberOff") }) : null,
       usable ? null : h("span", { class: "chip off", text: memberWhyNot(member) }));
   }));
