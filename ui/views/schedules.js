@@ -101,8 +101,9 @@ function openEditor(existing) {
         return h("div", { class: "kvrow", style: `grid-template-columns:${typed ? "auto " : ""}minmax(0,1fr) 28px` }, typeSelect, groupSelect, removeBtn);
       }
       const provider = providerById(target.providerId);
+      const gateway = provider?.kind === "gateway" || (provider?.source === "magpie" && state.settings.viaGateway !== false);
       // 直连供应商有两把以上密钥时，多出一栏选密钥（不选 = 自动）。
-      const keyBox = keyControl({ provider, value: target.keyId, cls: "input-sm", onChange: (id) => {
+      const keyBox = gateway ? { mode: "none", el: null } : keyControl({ provider, value: target.keyId, cls: "input-sm", onChange: (id) => {
         if (id) target.keyId = id;
         else delete target.keyId;
       } });

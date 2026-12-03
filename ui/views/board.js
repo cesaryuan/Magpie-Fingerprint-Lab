@@ -48,7 +48,8 @@ function openCheckup(provider) {
     paint();
   };
   let keyId = "";
-  const keyBox = keyControl({ provider, value: "", onChange: (id) => {
+  const gateway = provider?.kind === "gateway" || (provider?.source === "magpie" && state.settings.viaGateway !== false);
+  const keyBox = gateway ? { mode: "none", el: null } : keyControl({ provider, value: "", onChange: (id) => {
     keyId = id;
   } });
   const startBtn = button(t("checkup.start"), { variant: "primary", icon: "play", onClick: async () => {
@@ -290,7 +291,8 @@ export function mount(root) {
   // 一个路由组：和供应商分组同一套折叠；里面每个成员一格。
   function memberCell(group, member) {
     const usable = memberUsable(member);
-    const viaGateway = Boolean(member.keyId) && providerById(member.providerId)?.kind === "gateway";
+    const provider = providerById(member.providerId);
+    const viaGateway = Boolean(member.keyId) && (provider?.kind === "gateway" || (provider?.source === "magpie" && state.settings.viaGateway !== false));
     const query = `group=${encodeURIComponent(group.id)}&member=${encodeURIComponent(member.ref)}`;
     return {
       ...member,

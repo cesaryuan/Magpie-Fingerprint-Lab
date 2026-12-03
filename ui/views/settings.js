@@ -875,9 +875,19 @@ function runtimeTab(root) {
   }).catch(() => {
     stored.textContent = "";
   });
+  const viaGateway = toggle({
+    label: t("runtime.viaGateway"),
+    hint: t("runtime.viaGateway.hint"),
+    checked: state.settings.viaGateway !== false,
+    onChange: (value) => saveSettings({ viaGateway: value }).then(() => toast(t("common.saved"), "ok")).catch((err) => {
+      viaGateway.set(!value);
+      fail(err);
+    }),
+  });
   add(root, h("div", { class: "stack gap-16", style: "max-width:560px" },
     h("section", { class: "stack gap-12", "aria-label": t("runtime.run") },
       h("h2", { class: "sub-title", text: t("runtime.run") }),
+      viaGateway,
       field(t("runtime.concurrency"), number("concurrency", 1, 16, 1), t("runtime.concurrency.hint"))),
     h("hr", { class: "divider" }),
     h("section", { class: "stack gap-12", "aria-label": t("runtime.store") },

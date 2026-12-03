@@ -3,7 +3,7 @@
 export const state = {
   ready: false,
   version: "",
-  settings: { theme: "auto", lang: "auto", autoSyncProviders: true, bankAutoUpdate: true, sdkAutoUpdate: true,
+  settings: { theme: "auto", lang: "auto", autoSyncProviders: true, viaGateway: true, bankAutoUpdate: true, sdkAutoUpdate: true,
     bankCheckHours: 6, keepRuns: 2000, defaultPresetId: "", concurrency: 2 },
   providers: [], // 服务端已经排好序：界面任何地方都按这个顺序画，不再自己排
   providerOrder: undefined, // undefined = 服务不支持自定义顺序；null = 跟随 magpie；数组 = 自定义顺序

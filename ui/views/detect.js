@@ -259,8 +259,8 @@ export function mount(root, route) {
 
   function providerBlock(target, typeField, removeBtn) {
     const provider = providerById(target.providerId);
-    const gateway = provider?.kind === "gateway";
-    const keyBox = keyControl({ provider, value: target.keyId, onChange: (id) => {
+    const gateway = provider?.kind === "gateway" || (provider?.source === "magpie" && state.settings.viaGateway !== false);
+    const keyBox = gateway ? { el: null } : keyControl({ provider, value: target.keyId, onChange: (id) => {
       target.keyId = id;
     } });
     const providerBox = combobox({
@@ -799,6 +799,7 @@ export function mount(root, route) {
     paintActions();
   }));
   offs.push(on("providers", renderTargets));
+  offs.push(on("settings", renderTargets));
   offs.push(on("prompts", paintAll));
   offs.push(on("presets", renderPresetPicker));
   offs.push(on("overrides", renderTargets));
