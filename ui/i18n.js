@@ -227,7 +227,7 @@ const S = {
   "cfg.rounds.hint": ["每个目标共发送 {n} 个请求", "{n} requests per target"],
   "cfg.lang": ["提示词语言", "Prompt language"],
   "cfg.timeout": ["超时（秒）", "Timeout (s)"],
-  "cfg.timeout.hint": ["含建连时间；流式等首个字节，非流式等完整回复", "Includes connecting; waits for the first stream byte or the full non-streaming reply"],
+  "cfg.timeout.hint": ["含建连时间；流式等待首字节或下一段输出，非流式等待完整回复", "Includes connecting; waits for the first byte or next stream output when streaming, or the full reply when not"],
   "cfg.stream": ["流式输出", "Streaming"],
   "cfg.stream.hint": ["边生成边显示", "Show the reply as it is generated"],
   "cfg.parallel": ["并行请求", "Parallel requests"],
