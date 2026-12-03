@@ -268,7 +268,11 @@ export function mount(root, route) {
       options: () => state.providers.map((p) => ({
         value: p.id, label: p.name || p.id, sub: t("detect.modelCount", { n: p.models?.length || 0 }),
         // “已停用”只可能是手动添加的供应商自己的开关：magpie 里停用的供应商服务端已经不列出来了。
-        chips: [{ text: t(p.kind === "gateway" ? "kind.gateway" : "kind.key"), cls: p.kind === "gateway" ? "" : "accent" }, p.off && p.source === "manual" ? { text: t("common.off"), cls: "off" } : null].filter(Boolean),
+        chips: [
+          { text: t(p.kind === "gateway" ? "kind.gateway" : "kind.key"), cls: p.kind === "gateway" ? "" : "accent" },
+          p.unlisted ? { text: t("prov.unlisted"), cls: "" } : null,
+          p.off && p.source === "manual" ? { text: t("common.off"), cls: "off" } : null,
+        ].filter(Boolean),
       })),
       onChange: (id) => {
         const next = providerById(id);

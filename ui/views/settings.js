@@ -365,6 +365,7 @@ function providersTab(root) {
           h("b", {}, h("span", { text: provider.name || provider.id }),
             h("span", { class: `chip ${manual ? "accent" : ""}`, text: manual ? t("prov.source.manual") : "magpie" }),
             h("span", { class: "chip", text: t(provider.kind === "gateway" ? "kind.gateway" : "kind.key") }),
+            provider.unlisted ? h("span", { class: "chip", text: t("prov.unlisted") }) : null,
             provider.off && manual ? h("span", { class: "chip off", text: t("common.off") }) : null),
           // 只留一行：N 个模型 · K 把密钥（网关：无需密钥）· 同步时间（手动添加的写“手动添加”）。接口地址只在编辑对话框里看。
           h("span", { text: [

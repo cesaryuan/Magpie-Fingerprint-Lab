@@ -513,6 +513,7 @@ const S = {
   "prov.order.unsupported": ["当前服务还不支持自定义顺序", "This service version does not support a custom order"],
   "prov.empty": ["还没有供应商。从 magpie 同步，或手动添加一个。", "No providers yet. Sync from magpie or add one manually."],
   "prov.source.manual": ["手动", "Manual"],
+  "prov.unlisted": ["仅分组", "Group only"],
   "prov.modelsN": ["{n} 个模型", "{n} models"],
   "prov.noKeyNeeded": ["无需密钥", "no key needed"],
   "prov.keysN": ["{n} 把密钥", "{n} key(s)"],

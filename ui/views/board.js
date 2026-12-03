@@ -347,6 +347,7 @@ export function mount(root) {
     const toggleBtn = h("button", { type: "button", class: "group-toggle", "aria-expanded": open ? "true" : "false" },
       icon("right", 14), h("span", { class: "ellipsis", text: name }),
       provider ? h("span", { class: `chip ${provider.kind === "gateway" ? "" : "accent"}`, text: t(provider.kind === "gateway" ? "kind.gateway" : "kind.key") }) : null,
+      provider?.unlisted ? h("span", { class: "chip", text: t("prov.unlisted") }) : null,
       provider?.off && provider.source === "manual" ? h("span", { class: "chip off", text: t("common.off") }) : null,
       h("span", { class: "small faint mono", text: t("board.groupCount", { n: cells.length }) }),
       bad ? h("span", { class: "verdict", dataset: { v: "mismatch" } }, icon("warn", 12), h("span", { text: t("board.groupBad", { n: bad }) })) : null);
