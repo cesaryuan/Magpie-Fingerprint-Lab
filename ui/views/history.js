@@ -18,6 +18,17 @@ import { resultPanel, rankingList, exportRuns, protocolNotice } from "../compone
 
 const PAGE = 100;
 const ui = { providerId: "", model: "", groupId: "", memberRef: "", verdict: "", origin: "", range: { kind: "all" }, trend: false, selected: new Set() };
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
+
+// 小额检测保留到百万分之一美元，缺少账本价格时用占位符并说明来源。
+function historyCost(cost) {
+  if (!Number.isFinite(cost?.usd)) return { text: "—", title: t("history.cost.unavailable") };
+  const text = cost.usd > 0 && cost.usd < 0.000001 ? "<$0.000001" : usd.format(cost.usd);
+  return {
+    text: cost.partial ? t("history.cost.partial", { amount: text }) : text,
+    title: t(cost.partial ? "history.cost.partialHint" : "history.cost.source"),
+  };
+}
 
 const navigate = (hash) => {
   location.hash = hash;
@@ -321,7 +332,8 @@ function listView(root, route) {
         h("th", { class: "tight" }, h("span", { class: "check-hit" }, allBox)),
         h("th", { text: t("col.time") }), h("th", { text: t("col.provider") }), h("th", { text: t("col.model") }),
         h("th", { text: t("col.apiClient") }), h("th", { text: t("col.verdict") }), h("th", { text: t("col.top") }),
-        h("th", { text: t("col.confidence") }), h("th", { class: "num", text: t("col.validSamples") }), h("th", { class: "num", text: t("col.duration") }), h("th", { text: t("col.origin") }))),
+        h("th", { text: t("col.confidence") }), h("th", { class: "num", text: t("col.validSamples") }), h("th", { class: "num", text: t("col.duration") }),
+        h("th", { class: "num", text: t("col.cost"), title: t("history.cost.source") }), h("th", { text: t("col.origin") }))),
       body)));
   }
 
@@ -348,6 +360,7 @@ function listView(root, route) {
       h("td", {}, row.probability === null || row.probability === undefined ? h("span", { class: "faint", text: "—" }) : [ticks(row.probability, { count: 12, height: 10, pitch: 4 }), h("span", { class: "mono", text: fmtPct(row.probability) })]),
       h("td", { class: "num", text: `${row.validSamples ?? 0}/${samplesTotal}` }),
       h("td", { class: "num", text: fmtDuration(row.elapsedMs) }),
+      h("td", { class: "num nowrap", ...historyCost(row.cost) }),
       h("td", { class: "muted", text: t(`origin.${row.origin || "manual"}`) }));
     tr.addEventListener("click", (event) => {
       if (event.target.closest("input,label,a,button")) return;
@@ -535,6 +548,7 @@ function detailView(root, id) {
           h("dt", { text: t("cfg.api") }), h("dd", { text: apiLabel(request?.api || run.api) }),
           h("dt", { text: t("cfg.client") }), h("dd", { text: `${clientLabel(request?.client || run.client)}${(request?.client || run.client) !== "standard" ? ` · ${request?.clientMode || run.config?.clientMode || ""}` : ""}${request?.clientNote ? `（${request.clientNote}）` : ""}` }),
           h("dt", { text: t("history.request.route") }), h("dd", { text: run.target?.route === "gateway" ? t("kind.gateway") : t("kind.key") }),
+          h("dt", { text: t("col.cost") }), h("dd", { class: "mono", ...historyCost(run.cost) }),
           request?.url ? [h("dt", { text: "URL" }), h("dd", { class: "mono", text: request.url })] : null,
           h("dt", { text: t("history.request.headers") }), h("dd", { class: "mono", text: names.length ? names.join(", ") : "—" }),
           h("dt", { text: t("detect.config") }), h("dd", { text: configSummary(run.config) })),
