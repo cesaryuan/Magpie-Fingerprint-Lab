@@ -554,14 +554,24 @@ function detailView(root, id) {
           h("dt", { text: t("detect.config") }), h("dd", { text: configSummary(run.config) })),
         samples.length ? h("div", { class: "table-wrap", style: "background:none" }, h("table", { class: "tbl" },
           h("thead", {}, h("tr", {}, h("th", { text: t("history.request.sample") }), h("th", { text: t("col.status") }), h("th", { class: "num", text: "HTTP" }), h("th", { text: "finish" }), h("th", { text: t("sample.responseModel") }), h("th", { class: "num", text: t("history.request.usage") }), h("th", { text: "response id" }))),
-          h("tbody", {}, (round?.samples || []).map((s, i) => (s ? h("tr", {},
-            h("td", { class: "mono", text: `#${i + 1}` }),
-            h("td", {}, statusBadge(sampleStatus(s), t(`sample.status.${sampleStatus(s)}`))),
-            h("td", { class: "num", text: s.httpStatus ?? "—" }),
-            h("td", { class: "mono", text: s.finishReason || "—" }),
-            h("td", { class: "mono", text: s.responseModel || "—" }),
-            h("td", { class: "num", text: usageOf(s) }),
-            h("td", { class: "mono", text: s.responseId || "—", title: s.responseId || "" })) : null))))) : null)));
+          h("tbody", {}, (round?.samples || []).map((s, i) => {
+            if (!s) return null;
+            const st = sampleStatus(s);
+            const retrying = st === "requesting" && s.retries > 0;
+            const statusCell = retrying
+              ? statusBadge(st, t("sample.status.retrying", { n: s.retries, max: s.maxRetries || 2 }))
+              : s.retries > 0
+                ? [statusBadge(st, t(`sample.status.${st}`)), h("span", { class: "small faint", text: ` · ${t("sample.retried", { n: s.retries })}` })]
+                : statusBadge(st, t(`sample.status.${st}`));
+            return h("tr", {},
+              h("td", { class: "mono", text: `#${i + 1}` }),
+              h("td", {}, statusCell),
+              h("td", { class: "num", text: s.httpStatus ?? "—" }),
+              h("td", { class: "mono", text: s.finishReason || "—" }),
+              h("td", { class: "mono", text: s.responseModel || "—" }),
+              h("td", { class: "num", text: usageOf(s) }),
+              h("td", { class: "mono", text: s.responseId || "—", title: s.responseId || "" }));
+          })))) : null)));
   }
 
   async function load() {

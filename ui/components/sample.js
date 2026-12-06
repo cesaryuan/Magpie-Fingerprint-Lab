@@ -85,7 +85,11 @@ export function sampleCard({ index, readOnly = false, actions = {} }) {
   function paint() {
     const status = sampleStatus(sample);
     const live = isLiveStatus(status);
-    badgeSlot.replaceChildren(statusBadge(status, t(`sample.status.${status}`)));
+    const retrying = status === "requesting" && sample?.retries > 0;
+    badgeSlot.replaceChildren(statusBadge(
+      status,
+      retrying ? t("sample.status.retrying", { n: sample.retries, max: sample.maxRetries || 2 }) : t(`sample.status.${status}`),
+    ));
 
     langChip.textContent = challenge ? langName(challenge.lang) : "";
     langChip.hidden = !challenge;
@@ -99,7 +103,13 @@ export function sampleCard({ index, readOnly = false, actions = {} }) {
     if (!numbers.length && (status === "idle" || live)) {
       field.set({ mode: "idle", numbers: [], live: false });
       idleTag.hidden = false;
-      idleTag.firstChild.textContent = status === "idle" ? t("sample.waiting") : status === "requesting" ? t("sample.requesting") : t("sample.firstToken");
+      idleTag.firstChild.textContent = status === "idle"
+        ? t("sample.waiting")
+        : retrying
+          ? t("sample.retrying", { n: sample.retries, max: sample.maxRetries || 2 })
+          : status === "requesting"
+            ? t("sample.requesting")
+            : t("sample.firstToken");
       axis.hidden = true;
     } else {
       // 结束了但一个数字都没有（出错 / 被拒）时，留一张空网格。
@@ -124,6 +134,7 @@ export function sampleCard({ index, readOnly = false, actions = {} }) {
     else delete el.dataset.warn;
 
     const bits = [];
+    if (!retrying && sample?.retries > 0) bits.push(t("sample.retried", { n: sample.retries }));
     if (sample?.responseModel) bits.push(sample.responseModel);
     if (typeof sample?.httpStatus === "number" && sample.httpStatus >= 400) bits.push(`HTTP ${sample.httpStatus}`);
     meta.textContent = bits.join(" · ");
