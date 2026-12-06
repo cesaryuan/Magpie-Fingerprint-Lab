@@ -12,6 +12,26 @@ function readKey() {
 
 const KEY = readKey();
 const BASE = new URL("api/", document.baseURI);
+const REAUTH_PARAM = "_reauth";
+const REAUTH_COOLDOWN_MS = 10_000;
+let reloading = false;
+
+// 兜底：若口令文件被删或服务端换了新口令，收到 401 时重新加载首页拿新口令（10 秒内最多一次，防死循环）。
+function reloadForFreshKey() {
+  if (reloading) return true;
+  try {
+    const next = new URL(location.href);
+    const last = Number(next.searchParams.get(REAUTH_PARAM) || 0);
+    const now = Date.now();
+    if (last > 0 && now - last < REAUTH_COOLDOWN_MS) return false;
+    reloading = true;
+    next.searchParams.set(REAUTH_PARAM, String(now));
+    location.replace(next.toString());
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export class ApiError extends Error {
   constructor(message, status) {
@@ -55,6 +75,7 @@ export async function request(method, path, { body, query, signal } = {}) {
       data = null;
     }
   }
+  if (response.status === 401) reloadForFreshKey();
   if (!response.ok) throw new ApiError((data && data.error) || `HTTP ${response.status}`, response.status);
   return data;
 }
@@ -192,6 +213,7 @@ export function connectEvents(onEvent, onStatus) {
         cache: "no-store",
         signal: controller.signal,
       });
+      if (response.status === 401 && reloadForFreshKey()) return;
       if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
       attempt = 0;
       opens += 1;
