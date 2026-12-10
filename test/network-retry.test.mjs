@@ -297,6 +297,21 @@ test("非网络错误不会自动重试，且网络错误后遇非网络错误�
       handler: async () => sseResponse(['data: {"error":{"message":"bad model"}}\n\n']),
     },
     {
+      name: "SSE upstream x509 certificate error",
+      config: { stream: true },
+      handler: async () => sseResponse(['data: {"type":"error","error":{"message":"dial tcp 1.2.3.4:443: x509: certificate signed by unknown authority"}}\n\n']),
+    },
+    {
+      name: "HTTP 400 with connection lost text",
+      config: { stream: false },
+      handler: async () => Response.json({ error: { message: "connection lost" } }, { status: 400 }),
+    },
+    {
+      name: "SSE response.failed with non-network error",
+      config: { stream: true },
+      handler: async () => sseResponse(['data: {"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded","message":"too many requests"}}}\n\n']),
+    },
+    {
       name: "finish_reason length without reaching expected",
       config: { stream: false, api: "chat_completions" },
       handler: async () => Response.json({
@@ -374,6 +389,14 @@ test("非网络错误不会自动重试，且网络错误后遇非网络错误�
   // Text classifier boundary check
   assert.equal(isNetworkErrorText("account terminated"), false);
   assert.equal(isNetworkErrorText("terminated"), true);
+  assert.equal(isNetworkErrorText("WYZ - CC: connection lost mid-reply (http2: client connection lost)"), true);
+  assert.equal(isNetworkErrorText("http2: server sent GOAWAY and closed the connection"), true);
+  assert.equal(isNetworkErrorText("context deadline exceeded"), true);
+  assert.equal(isNetworkErrorText("write tcp 127.0.0.1:1234->1.2.3.4:443: broken pipe"), true);
+  assert.equal(isNetworkErrorText("upstream connect error or disconnect/reset before headers"), true);
+  assert.equal(isNetworkErrorText("Post \"https://api.example.com\": EOF"), true);
+  assert.equal(isNetworkErrorText("Upstream error: bad model"), false);
+  assert.equal(isNetworkErrorText("dial tcp 1.2.3.4:443: x509: certificate signed by unknown authority"), false);
   assert.equal(isNetworkError(new TypeError("fetch failed", { cause: Object.assign(new Error("expired"), { code: "CERT_HAS_EXPIRED" }) })), false);
 });
 
@@ -472,11 +495,45 @@ test("各类网络失败均可触发重试并成功恢复", { timeout: 10000 }, 
       }),
       succeed: async () => jsonDoneResponse(),
     },
+    {
+      name: "SSE upstream error: Magpie HTTP/2 connection lost mid-reply",
+      config: { stream: true, api: "messages" },
+      fail: async () => sseResponse([
+        'data: {"type":"message_start","message":{"id":"msg_1","model":"wyz-cc/claude-opus-5-5"}}\n\n',
+        'data: {"type":"error","error":{"message":"WYZ - CC: connection lost mid-reply (http2: client connection lost)"}}\n\n',
+      ]),
+      succeed: async () => sseResponse([
+        'data: {"type":"message_start","message":{"id":"msg_2","model":"wyz-cc/claude-opus-5-5"}}\n\n',
+        `data: ${JSON.stringify({ type: "content_block_delta", delta: { type: "text_delta", text: NUMBERS } })}\n\n`,
+        'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n',
+        'data: {"type":"message_stop"}\n\n',
+      ]),
+    },
+    {
+      name: "SSE upstream error: Go EOF / i/o timeout / GOAWAY / broken pipe",
+      config: { stream: true },
+      fail: async () => sseResponse(['data: {"type":"error","error":{"message":"Post \\"https://api.example.com/v1/responses\\": EOF"}}\n\n']),
+      succeed: async () => sseResponse([sseDone]),
+    },
+    {
+      name: "SSE response.failed with upstream network drop",
+      config: { stream: true },
+      fail: async () => sseResponse(['data: {"type":"response.failed","response":{"error":{"message":"dial tcp 10.0.0.1:443: i/o timeout"}}}\n\n']),
+      succeed: async () => sseResponse([sseDone]),
+    },
+    {
+      name: "HTTP 500 wrapping upstream connection lost",
+      config: { stream: false },
+      fail: async () => Response.json({ error: { message: "WYZ - CC: connection lost mid-reply (http2: client connection lost)" } }, { status: 500 }),
+      succeed: async () => jsonDoneResponse(),
+    },
   ];
 
   for (const item of cases) {
     let calls = 0;
     const { runner } = createFixture(t, {
+      endpoints: { responses: "http://127.0.0.1:3425/v1", messages: "http://127.0.0.1:3425/v1" },
+      apis: ["responses", "messages"],
       timeoutMsOverride: item.timeoutMsOverride,
       fetchHandler: async (url, init) => {
         calls++;
