@@ -147,6 +147,7 @@ magpie plugin add <插件目录>                                 # 从本机文�
 | `secrets.json` | 仅包含在本插件中手动添加的供应商的密钥和敏感请求头 |
 | `runs/<id>.json` | 每次检测的完整记录 |
 | `runs-index.json` | 记录摘要，供看板、列表和趋势读取 |
+| `runs-index.clean` | 表示历史索引已写完。启动时若缺少此标记，服务会从检测详情重建索引 |
 | `bank/` | 参考库 |
 | `sdk/` | 下载的较新版检测器 SDK（没有时使用内置的 `vendor/lmfpd-sdk`） |
 | `service.lock` | 当前持有该目录的服务实例（进程号、端口、启动时间） |

@@ -395,6 +395,9 @@ test("非网络错误不会自动重试，且网络错误后遇非网络错误�
   assert.equal(isNetworkErrorText("write tcp 127.0.0.1:1234->1.2.3.4:443: broken pipe"), true);
   assert.equal(isNetworkErrorText("upstream connect error or disconnect/reset before headers"), true);
   assert.equal(isNetworkErrorText("Post \"https://api.example.com\": EOF"), true);
+  assert.equal(isNetworkErrorText("Service temporarily unavailable, please retry shortly（服务暂时不可用，请稍后重试。）"), true);
+  assert.equal(isNetworkErrorText("service_unavailable"), true);
+  assert.equal(isNetworkErrorText("model is unavailable in your region"), false);
   assert.equal(isNetworkErrorText("Upstream error: bad model"), false);
   assert.equal(isNetworkErrorText("dial tcp 1.2.3.4:443: x509: certificate signed by unknown authority"), false);
   assert.equal(isNetworkError(new TypeError("fetch failed", { cause: Object.assign(new Error("expired"), { code: "CERT_HAS_EXPIRED" }) })), false);
@@ -522,6 +525,12 @@ test("各类网络失败均可触发重试并成功恢复", { timeout: 10000 }, 
       succeed: async () => sseResponse([sseDone]),
     },
     {
+      name: "SSE response.failed with service temporarily unavailable",
+      config: { stream: true },
+      fail: async () => sseResponse(['data: {"type":"response.failed","response":{"error":{"message":"Service temporarily unavailable, please retry shortly（服务暂时不可用，请稍后重试。）"}}}\n\n']),
+      succeed: async () => sseResponse([sseDone]),
+    },
+    {
       name: "HTTP 500 wrapping upstream connection lost",
       config: { stream: false },
       fail: async () => Response.json({ error: { message: "WYZ - CC: connection lost mid-reply (http2: client connection lost)" } }, { status: 500 }),
@@ -602,6 +611,34 @@ test("重试退避期间取消可立即中止，之后恢复只补跑被停止�
   assert.equal(resumedRun.status, "done");
   assert.equal(resumedRun.rounds[0].samples[0].state, "done");
   assert.deepEqual(calls, [2, 1, 1]);
+});
+
+test("第三轮停止后续跑保留前两轮的样本和投票", { timeout: 5000 }, async (t) => {
+  const thirdRound = Promise.withResolvers();
+  const calls = [];
+  const { runner } = createFixture(t, {
+    // 让第七条请求等待取消，确保前两轮已经取样完毕。
+    fetchHandler: (url, init) => {
+      calls.push(JSON.parse(init.body).input);
+      if (calls.length === 7) {
+        thirdRound.resolve();
+        return hangingFetch(url, init);
+      }
+      return jsonDoneResponse();
+    },
+  });
+  const { runId, settled } = await runUntilSettled(runner, { config: { parallel: false, rounds: 3 } });
+  await thirdRound.promise;
+  runner.cancel(runId);
+  assert.equal((await settled).status, "cancelled");
+
+  const finished = Promise.withResolvers();
+  runner.onSettled(finished.resolve);
+  runner.resume(runId);
+  const run = await finished.promise;
+  assert.deepEqual(calls.slice(7), run.rounds[2].challenges.map((challenge) => challenge.prompt));
+  assert.deepEqual(run.rounds.map((round) => round.verdict?.verdict), ["match", "match", "match"]);
+  assert.equal(run.analysis.agreement, 1);
 });
 
 test("网关模式下每次重试使用独立会话并完整计入账本花费", { timeout: 5000 }, async (t) => {

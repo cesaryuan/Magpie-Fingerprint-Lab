@@ -352,6 +352,287 @@ export function combobox({ value = "", options, onChange, placeholder, free = fa
   return el;
 }
 
+/* ───────── 多选下拉（可选搜索、可选自由输入） ─────────
+   options(): [{ value, label, sub?, icon?, verdict?, disabled? }]
+   value: string[]（空数组表示全部 / 不限） */
+export function multiSelect({
+  value = [],
+  options,
+  onChange,
+  allLabel = "",
+  aria,
+  cls = "",
+  searchable = "auto",
+  searchPlaceholder,
+  free = false,
+  mono = false,
+  emptyText,
+  disabled = false,
+}) {
+  const listId = uid("ms");
+  const normalize = (list) => [...new Set((list || []).map((v) => String(v ?? "")).filter(Boolean))];
+  let selected = normalize(value);
+  let pop = null;
+  let handle = null;
+  let searchInput = null;
+  let statusEl = null;
+  let allBtn = null;
+  let clearBtn = null;
+  let listEl = null;
+  let shown = [];
+  let active = -1;
+
+  const textEl = h("span", { class: "mselect-text ellipsis" });
+  const countEl = h("span", { class: "mselect-count mono", hidden: true });
+  const btn = h("button", {
+    type: "button",
+    class: `mselect-btn${cls ? ` ${cls}` : ""}`,
+    "aria-haspopup": "listbox",
+    "aria-expanded": "false",
+    "aria-label": aria || allLabel,
+    disabled,
+  }, textEl, countEl);
+  const el = h("div", { class: "mselect" }, btn);
+
+  const all = () => (typeof options === "function" ? options() : options) || [];
+
+  const syncTrigger = () => {
+    const opts = all();
+    const map = new Map(opts.map((option) => [String(option.value), option]));
+    const labels = selected.map((v) => map.get(v)?.label ?? v);
+    const has = selected.length > 0;
+    btn.dataset.active = has ? "true" : "false";
+    textEl.classList.toggle("mono", Boolean(mono && has));
+    textEl.classList.toggle("small", Boolean(mono && has));
+    if (!has) {
+      textEl.textContent = allLabel;
+      countEl.hidden = true;
+      btn.title = allLabel;
+    } else if (selected.length === 1) {
+      textEl.textContent = labels[0];
+      countEl.hidden = true;
+      btn.title = labels[0];
+    } else {
+      textEl.textContent = labels[0];
+      countEl.textContent = `+${selected.length - 1}`;
+      countEl.hidden = false;
+      btn.title = labels.join(t("list.sep"));
+    }
+  };
+
+  const emitChange = (next) => {
+    const cleaned = normalize(next);
+    if (cleaned.length === selected.length && cleaned.every((v, i) => v === selected[i])) return;
+    selected = cleaned;
+    syncTrigger();
+    if (pop) renderList();
+    onChange?.([...selected]);
+  };
+
+  const toggleValue = (val, { clearSearch = false } = {}) => {
+    const str = String(val ?? "");
+    if (!str) return;
+    const exists = selected.includes(str);
+    const next = exists ? selected.filter((item) => item !== str) : [...selected, str];
+    if (clearSearch && searchInput) searchInput.value = "";
+    emitChange(next);
+  };
+
+  const paintActive = () => {
+    if (!listEl) return;
+    [...listEl.children].forEach((node, index) => node.classList.toggle("is-active", index === active));
+    if (active >= 0 && shown[active]) {
+      const id = `${listId}-${active}`;
+      (searchInput || listEl).setAttribute("aria-activedescendant", id);
+      listEl.children[active]?.scrollIntoView({ block: "nearest" });
+    } else {
+      searchInput?.removeAttribute("aria-activedescendant");
+      listEl.removeAttribute("aria-activedescendant");
+    }
+  };
+
+  const renderList = () => {
+    if (!listEl) return;
+    const rawQuery = searchInput ? searchInput.value.trim() : "";
+    const query = rawQuery.toLowerCase();
+    const opts = all();
+    const selectedSet = new Set(selected);
+    const matched = opts.filter((option) => !query || `${option.label} ${option.value} ${option.sub || ""}`.toLowerCase().includes(query));
+    shown = [...matched];
+    if (free && rawQuery && !opts.some((option) => String(option.value) === rawQuery)) {
+      shown.push({ value: rawQuery, label: t("mselect.addTyped", { v: rawQuery }), custom: true });
+    }
+
+    const enabledSelectable = matched.filter((option) => !option.disabled);
+    const allChecked = enabledSelectable.length > 0 && enabledSelectable.every((option) => selectedSet.has(String(option.value)));
+    if (statusEl) statusEl.textContent = selected.length ? t("mselect.selected", { n: selected.length }) : allLabel;
+    if (allBtn) allBtn.disabled = enabledSelectable.length === 0 || allChecked;
+    if (clearBtn) clearBtn.disabled = selected.length === 0;
+
+    const nodes = shown.map((option, index) => {
+      const val = String(option.value);
+      const checked = selectedSet.has(val);
+      const box = h("input", { type: "checkbox", class: "check", checked, tabIndex: -1, "aria-hidden": "true" });
+      const node = h("div", {
+        class: `pop-opt mselect-opt${option.custom ? " is-custom" : ""}`,
+        role: "option",
+        id: `${listId}-${index}`,
+        "aria-selected": checked ? "true" : "false",
+        "aria-disabled": option.disabled ? "true" : null,
+      },
+      box,
+      option.icon ? h("span", { class: "mselect-ico", dataset: option.verdict ? { v: option.verdict } : {} }, icon(option.icon, 13)) : null,
+      h("span", { class: "opt-main" },
+        h("span", { class: `ellipsis${mono && !option.custom ? " mono small" : ""}`, text: option.label }),
+        option.sub ? h("small", { class: "ellipsis", text: option.sub }) : null));
+      node.addEventListener("pointerdown", (event) => event.preventDefault());
+      node.addEventListener("click", () => {
+        if (option.disabled) return;
+        toggleValue(val, { clearSearch: Boolean(option.custom) });
+      });
+      return node;
+    });
+    if (!nodes.length) {
+      nodes.push(h("div", { class: "pop-empty", text: emptyText || t("combo.empty") }));
+    }
+    mount(listEl, nodes);
+    if (active >= shown.length) active = shown.length - 1;
+    paintActive();
+    handle?.place();
+  };
+
+  const close = (reason) => handle?.close(reason);
+
+  const open = () => {
+    if (disabled) return;
+    if (pop) {
+      close("toggle");
+      return;
+    }
+    const opts = all();
+    const showSearch = Boolean(free || searchable === true || (searchable === "auto" && opts.length > 6));
+    pop = h("div", { class: "pop mselect-pop" });
+    pop.style.minWidth = `${Math.max(220, el.getBoundingClientRect().width)}px`;
+
+    searchInput = showSearch ? h("input", {
+      class: `input input-sm mselect-search${mono ? " mono" : ""}`,
+      type: "text",
+      autocomplete: "off",
+      spellcheck: false,
+      placeholder: searchPlaceholder || t("mselect.search"),
+      "aria-label": searchPlaceholder || t("mselect.search"),
+      "aria-controls": listId,
+    }) : null;
+    if (searchInput) {
+      searchInput.addEventListener("input", () => {
+        active = searchInput.value.trim() ? 0 : -1;
+        renderList();
+      });
+      add(pop, h("div", { class: "mselect-head" }, searchInput));
+    }
+
+    statusEl = h("span", { class: "mselect-status ellipsis" });
+    allBtn = button(t("common.all"), {
+      sm: true, variant: "ghost", cls: "mselect-act",
+      onClick: () => {
+        const additions = shown.filter((option) => !option.disabled && !option.custom).map((option) => String(option.value));
+        emitChange([...selected, ...additions]);
+      },
+    });
+    clearBtn = button(t("mselect.clear"), {
+      sm: true, variant: "ghost", cls: "mselect-act",
+      onClick: () => emitChange([]),
+    });
+    // 防止点击工具按钮抢走搜索框焦点。
+    allBtn.addEventListener("pointerdown", (event) => event.preventDefault());
+    clearBtn.addEventListener("pointerdown", (event) => event.preventDefault());
+    add(pop, h("div", { class: "mselect-bar" }, statusEl, h("span", { class: "mselect-acts" }, allBtn, clearBtn)));
+
+    listEl = h("div", {
+      class: "mselect-list",
+      role: "listbox",
+      id: listId,
+      "aria-multiselectable": "true",
+      "aria-label": aria || allLabel,
+      tabIndex: showSearch ? -1 : 0,
+    });
+    add(pop, listEl);
+
+    pop.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (!shown.length) return;
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        let next = active;
+        for (let i = 0; i < shown.length; i++) {
+          next = (next + step + shown.length) % shown.length;
+          if (!shown[next].disabled) break;
+        }
+        active = next;
+        paintActive();
+      } else if (event.key === "Enter" || (event.key === " " && document.activeElement !== searchInput)) {
+        if (active >= 0 && shown[active] && !shown[active].disabled) {
+          event.preventDefault();
+          toggleValue(shown[active].value, { clearSearch: Boolean(shown[active].custom) });
+        } else if (event.key === "Enter" && free && searchInput?.value.trim()) {
+          event.preventDefault();
+          toggleValue(searchInput.value.trim(), { clearSearch: true });
+        }
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        close("esc");
+      } else if (event.key === "Tab") {
+        close("tab");
+      }
+    });
+
+    active = -1;
+    handle = openPop(el, pop, {
+      matchWidth: false,
+      onClose: (reason) => {
+        pop = null;
+        handle = null;
+        searchInput = null;
+        statusEl = null;
+        allBtn = null;
+        clearBtn = null;
+        listEl = null;
+        shown = [];
+        active = -1;
+        btn.setAttribute("aria-expanded", "false");
+        if (reason === "esc") btn.focus();
+      },
+    });
+    btn.setAttribute("aria-expanded", "true");
+    renderList();
+    (searchInput || listEl).focus({ preventScroll: true });
+  };
+
+  btn.addEventListener("click", open);
+  btn.addEventListener("keydown", (event) => {
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !pop) {
+      event.preventDefault();
+      open();
+    }
+  });
+
+  syncTrigger();
+  el.button = btn;
+  el.set = (next) => {
+    selected = normalize(next);
+    syncTrigger();
+    if (pop) renderList();
+  };
+  el.get = () => [...selected];
+  el.sync = () => {
+    syncTrigger();
+    if (pop) renderList();
+  };
+  el.close = () => close("programmatic");
+  return el;
+}
+
 /* ───────── 菜单 ─────────
    items(): [{ label, icon?, onSelect, disabled?, danger? } | "sep"] */
 export function menuButton({ label, title, icon: iconName = "more", items, sm = true, variant = "ghost" }) {

@@ -46,6 +46,13 @@ function urlOf(path, query) {
   if (query) {
     for (const [key, value] of Object.entries(query)) {
       if (value === undefined || value === null || value === "") continue;
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item === undefined || item === null || item === "") continue;
+          url.searchParams.append(key, String(item));
+        }
+        continue;
+      }
       url.searchParams.set(key, String(value));
     }
   }
@@ -139,7 +146,8 @@ export const api = {
   updateClient: (id, body) => patch(`clients/${enc(id)}`, body),
   resetClients: () => post("clients/reset"),
 
-  exportRuns: (ids) => get("export", { ids: ids.join(",") }),
+  // 选中的记录可能有数百条，预览和保存都通过请求体发送完整选择。
+  exportRuns: (ids) => post("export", { ids }),
 };
 
 // 接口没有约定列表类响应的包装名：数组、{ <name>: [...] }、单个对象都认。

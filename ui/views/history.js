@@ -10,14 +10,14 @@ import {
   configSummary, sampleStatus, isFailedSample, isLiveStatus, toMs, runKeyLabel, groupById, memberLabel, providerRef, providerRefText, protocolIssueOf,
 } from "../format.js";
 import {
-  button, select, combobox, tabs, toast, confirmDialog, skeleton, empty, errorState, verdictBadge, statusBadge,
+  button, select, multiSelect, tabs, toast, confirmDialog, skeleton, empty, errorState, verdictBadge, statusBadge,
 } from "../components/ui.js";
 import { dateRange, rangeBounds, rangeIsAll } from "../components/daterange.js";
 import { sampleCard } from "../components/sample.js";
 import { resultPanel, rankingList, exportRuns, protocolNotice } from "../components/result.js";
 
 const PAGE = 100;
-const ui = { providerId: "", model: "", groupId: "", memberRef: "", verdict: "", origin: "", range: { kind: "all" }, trend: false, selected: new Set() };
+const ui = { providerIds: [], models: [], groupIds: [], memberRefs: [], verdicts: [], origins: [], range: { kind: "all" }, trend: false, selected: new Set() };
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
 
 // 小额检测保留到百万分之一美元，缺少账本价格时用占位符并说明来源。
@@ -121,10 +121,14 @@ function trendPanel({ providerId = "", model = "", groupId = "", memberRef = "" 
 function listView(root, route) {
   if (route.query.get("group")) {
     // 从看板的路由组成员格子跳过来：筛到这个组、这个成员。
-    Object.assign(ui, { groupId: route.query.get("group"), memberRef: route.query.get("member") || "", providerId: "", model: "", trend: route.query.get("trend") === "1" });
+    const group = route.query.get("group");
+    const member = route.query.get("member") || "";
+    Object.assign(ui, { groupIds: [group], memberRefs: member ? [member] : [], providerIds: [], models: [], trend: route.query.get("trend") === "1" });
     history.replaceState(null, "", "#/history");
   } else if (route.query.get("provider")) {
-    Object.assign(ui, { providerId: route.query.get("provider"), model: route.query.get("model") || "", groupId: "", memberRef: "", trend: route.query.get("trend") === "1" });
+    const provider = route.query.get("provider");
+    const model = route.query.get("model") || "";
+    Object.assign(ui, { providerIds: [provider], models: model ? [model] : [], groupIds: [], memberRefs: [], trend: route.query.get("trend") === "1" });
     history.replaceState(null, "", "#/history");
   }
   let rows = [];
@@ -173,51 +177,169 @@ function listView(root, route) {
   const trendTip = tipWrap(trendBtn, "start");
   const compareTip = tipWrap(compareBtn, "center");
 
-  function paintFilters() {
-    const modelBox = combobox({
-      value: ui.model, free: true, placeholder: t("filter.model"), aria: t("filter.model"),
-      options: () => [{ value: "", label: t("filter.allModels") }, ...(providerById(ui.providerId)?.models || []).map((m) => ({ value: m.id, label: m.id }))],
-      onChange: (v) => {
-        ui.model = v;
-        changed();
-      },
-    });
+  const selectedGroups = () => ui.groupIds.map(groupById).filter(Boolean);
+
+  const providerOptions = () => {
+    const seen = new Set();
+    const out = [];
+    const push = (value, label) => {
+      if (!value || seen.has(value)) return;
+      seen.add(value);
+      out.push({ value, label });
+    };
+    for (const p of state.providers) push(p.id, p.name);
+    // 在 magpie 里停用的供应商还有旧记录：也列在筛选里，名字后面注明。
+    for (const p of state.hiddenProviders || []) push(p.id, providerRefText(p.id));
+    for (const id of ui.providerIds) {
+      if (providerRef(id).status === "gone") push(id, providerRefText(id));
+    }
+    return out;
+  };
+
+  const modelOptions = () => {
+    const sources = ui.providerIds.length ? ui.providerIds.map(providerById).filter(Boolean) : state.providers;
+    const seen = new Set();
+    const out = [];
+    const push = (id) => {
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      out.push({ value: id, label: id });
+    };
+    for (const provider of sources) {
+      for (const m of provider.models || []) push(m.id);
+    }
+    for (const id of ui.models) push(id);
+    return out;
+  };
+
+  const groupOptions = () => {
+    const seen = new Set();
+    const out = [];
+    const push = (value, label) => {
+      if (!value || seen.has(value)) return;
+      seen.add(value);
+      out.push({ value, label });
+    };
+    for (const group of state.groups) push(group.id, group.name || group.id);
+    for (const id of ui.groupIds) push(id, id);
+    return out;
+  };
+
+  const memberOptions = () => {
+    const groups = selectedGroups();
+    const multi = groups.length > 1;
+    const byRef = new Map();
+    for (const group of groups) {
+      const gname = group.name || group.id;
+      for (const member of group.members || []) {
+        const existing = byRef.get(member.ref);
+        if (existing) {
+          if (multi && !existing.groups.includes(gname)) existing.groups.push(gname);
+        } else {
+          byRef.set(member.ref, { value: member.ref, label: memberLabel(member), groups: [gname] });
+        }
+      }
+    }
+    const out = [...byRef.values()].map((item) => (multi ? { value: item.value, label: item.label, sub: item.groups.join(t("list.sep")) } : { value: item.value, label: item.label }));
+    for (const ref of ui.memberRefs) {
+      if (!byRef.has(ref)) out.push({ value: ref, label: ref });
+    }
+    return out;
+  };
+
+  const verdictOptions = () => VERDICTS.map((v) => ({ value: v, label: t(`verdict.${v}`), icon: `v-${v}`, verdict: v }));
+  const originOptions = () => ["manual", "schedule", "checkup"].map((v) => ({ value: v, label: t(`origin.${v}`) }));
+
+  const providerCtrl = multiSelect({
+    value: ui.providerIds, allLabel: t("filter.allProviders"), aria: t("col.provider"),
+    options: providerOptions,
+    onChange: (vals) => {
+      ui.providerIds = vals;
+      modelCtrl.sync();
+      changed();
+    },
+  });
+  const modelCtrl = multiSelect({
+    value: ui.models, allLabel: t("filter.allModels"), aria: t("filter.model"),
+    searchable: true, free: true, mono: true, searchPlaceholder: t("filter.model"),
+    options: modelOptions,
+    onChange: (vals) => {
+      ui.models = vals;
+      changed();
+    },
+  });
+  const groupCtrl = multiSelect({
+    value: ui.groupIds, allLabel: t("group.all"), aria: t("group.term"),
+    options: groupOptions,
+    onChange: (vals) => {
+      ui.groupIds = vals;
+      const validRefs = new Set(selectedGroups().flatMap((group) => (group.members || []).map((member) => member.ref)));
+      ui.memberRefs = ui.memberRefs.filter((ref) => validRefs.has(ref));
+      memberCtrl.set(ui.memberRefs);
+      syncFilterVisibility();
+      changed();
+    },
+  });
+  const memberCtrl = multiSelect({
+    value: ui.memberRefs, allLabel: t("group.allMembers"), aria: t("group.members"),
+    options: memberOptions,
+    onChange: (vals) => {
+      ui.memberRefs = vals;
+      changed();
+    },
+  });
+  const verdictCtrl = multiSelect({
+    value: ui.verdicts, allLabel: t("filter.allVerdicts"), aria: t("col.verdict"),
+    searchable: false,
+    options: verdictOptions,
+    onChange: (vals) => {
+      ui.verdicts = vals;
+      changed();
+    },
+  });
+  const originCtrl = multiSelect({
+    value: ui.origins, allLabel: t("filter.allOrigins"), aria: t("col.origin"),
+    searchable: false,
+    options: originOptions,
+    onChange: (vals) => {
+      ui.origins = vals;
+      changed();
+    },
+  });
+  const filterCtrls = [providerCtrl, modelCtrl, groupCtrl, memberCtrl, verdictCtrl, originCtrl];
+
+  function paintRange() {
     fill(rangeSlot, dateRange({ value: ui.range, onChange: (next) => {
       ui.range = next;
       changed();
     } }));
-    fill(filters,
-      // 在 magpie 里停用的供应商还有旧记录：也列在筛选里，名字后面注明。
-      select({ aria: t("col.provider"), value: ui.providerId, options: [{ value: "", label: t("filter.allProviders") }, ...state.providers.map((p) => ({ value: p.id, label: p.name })),
-        ...(state.hiddenProviders || []).map((p) => ({ value: p.id, label: providerRefText(p.id) })),
-        ...(ui.providerId && providerRef(ui.providerId).status === "gone" ? [{ value: ui.providerId, label: providerRefText(ui.providerId) }] : [])], onChange: (v) => {
-        ui.providerId = v;
-        changed();
-      } }),
-      modelBox,
-      // 路由组筛选：有路由组时才出现；选了组以后可以再筛到某个成员（趋势按成员看）。
-      state.groups.length ? select({ aria: t("group.term"), value: ui.groupId, options: [{ value: "", label: t("group.all") }, ...state.groups.map((group) => ({ value: group.id, label: group.name || group.id }))], onChange: (v) => {
-        ui.groupId = v;
-        ui.memberRef = "";
-        paintFilters();
-        changed();
-      } }) : null,
-      ui.groupId && groupById(ui.groupId) ? select({ aria: t("group.members"), value: ui.memberRef, options: [{ value: "", label: t("group.allMembers") }, ...groupById(ui.groupId).members.map((member) => ({ value: member.ref, label: memberLabel(member) }))], onChange: (v) => {
-        ui.memberRef = v;
-        paintTrend();
-        paintTable();
-        paintPager();
-      } }) : null,
-      select({ aria: t("col.verdict"), value: ui.verdict, options: [{ value: "", label: t("filter.allVerdicts") }, ...VERDICTS.map((v) => ({ value: v, label: t(`verdict.${v}`) }))], onChange: (v) => {
-        ui.verdict = v;
-        changed();
-      } }),
-      select({ aria: t("col.origin"), value: ui.origin, options: [{ value: "", label: t("filter.allOrigins") }, ...["manual", "schedule", "checkup"].map((v) => ({ value: v, label: t(`origin.${v}`) }))], onChange: (v) => {
-        ui.origin = v;
-        changed();
-      } }),
-      h("span", { class: "grow" }), h("span", { class: "toolbar-actions" }, trendTip, compareTip, exportBtn, deleteBtn));
   }
+
+  function syncFilterVisibility() {
+    const showGroup = state.groups.length > 0 || ui.groupIds.length > 0;
+    groupCtrl.hidden = !showGroup;
+    if (!showGroup) groupCtrl.close();
+    const showMember = selectedGroups().length > 0;
+    memberCtrl.hidden = !showMember;
+    if (!showMember) memberCtrl.close();
+  }
+
+  function syncFilters() {
+    syncFilterVisibility();
+    for (const ctrl of filterCtrls) ctrl.sync();
+  }
+
+  fill(filters,
+    providerCtrl,
+    modelCtrl,
+    // 路由组筛选：有路由组时才出现；选了组以后可以再筛到成员（趋势按单个成员看）。
+    groupCtrl,
+    memberCtrl,
+    verdictCtrl,
+    originCtrl,
+    h("span", { class: "grow" }), h("span", { class: "toolbar-actions" }, trendTip, compareTip, exportBtn, deleteBtn));
+  paintRange();
+  syncFilters();
 
   function changed() {
     ui.selected.clear();
@@ -227,12 +349,16 @@ function listView(root, route) {
 
   function paintTrend() {
     // 趋势按“一个供应商的一个模型”或“一个路由组的一个成员”看。
-    const byMember = Boolean(ui.groupId && ui.memberRef);
-    const can = byMember || Boolean(ui.providerId && ui.model);
+    const singleGroup = ui.groupIds.length === 1 ? ui.groupIds[0] : "";
+    const singleMember = ui.memberRefs.length === 1 ? ui.memberRefs[0] : "";
+    const singleProvider = ui.providerIds.length === 1 ? ui.providerIds[0] : "";
+    const singleModel = ui.models.length === 1 ? ui.models[0] : "";
+    const byMember = Boolean(singleGroup && singleMember);
+    const can = byMember || Boolean(singleProvider && singleModel);
     trendBtn.disabled = !can;
     trendTip.dataset.tip = can ? "" : t("history.trend.hint");
     trendBtn.setAttribute("aria-pressed", ui.trend && can ? "true" : "false");
-    fill(trendSlot, ui.trend && can ? trendPanel(byMember ? { groupId: ui.groupId, memberRef: ui.memberRef } : { providerId: ui.providerId, model: ui.model }) : null);
+    fill(trendSlot, ui.trend && can ? trendPanel(byMember ? { groupId: singleGroup, memberRef: singleMember } : { providerId: singleProvider, model: singleModel }) : null);
   }
 
   function paintSelection() {
@@ -249,9 +375,21 @@ function listView(root, route) {
     deleteBtn.querySelector("span").textContent = n ? `${t("common.delete")} (${n})` : t("common.delete");
   }
 
-  const query = (before) => {
-    const out = { providerId: ui.providerId, model: ui.model, groupId: ui.groupId, verdict: ui.verdict, origin: ui.origin, limit: PAGE };
-    if (before !== undefined && before !== null) out.before = before;
+  // 分页同时传时间和 id，保留页尾同一毫秒的其他检测记录。
+  const query = (lastRow) => {
+    const out = {
+      providerId: ui.providerIds,
+      model: ui.models,
+      groupId: ui.groupIds,
+      memberRef: ui.memberRefs,
+      verdict: ui.verdicts,
+      origin: ui.origins,
+      limit: PAGE,
+    };
+    if (lastRow) {
+      out.before = toMs(lastRow.createdAt);
+      out.beforeId = lastRow.id;
+    }
     const { from, to } = rangeBounds(ui.range);
     if (from) out.from = from;
     if (to) out.to = to;
@@ -269,8 +407,7 @@ function listView(root, route) {
     } else more = true;
     paintPager();
     try {
-      const before = reset ? undefined : rows[rows.length - 1]?.createdAt;
-      const data = await api.listRuns(query(before), signal);
+      const data = await api.listRuns(query(reset ? null : rows.at(-1)), signal);
       const list = data?.rows || [];
       rows = reset ? list : [...rows, ...list.filter((row) => !rows.some((r) => r.id === row.id))];
       total = typeof data?.total === "number" ? data.total : rows.length;
@@ -307,11 +444,13 @@ function listView(root, route) {
       return;
     }
     if (!rows.length) {
-      const filtered = ui.providerId || ui.model || ui.groupId || ui.verdict || ui.origin || !rangeIsAll(ui.range);
+      const filtered = ui.providerIds.length || ui.models.length || ui.groupIds.length || ui.memberRefs.length || ui.verdicts.length || ui.origins.length || !rangeIsAll(ui.range);
       fill(tableSlot, empty(filtered ? t("history.noMatch") : t("history.empty"),
         filtered ? button(t("filter.clear"), { onClick: () => {
-          Object.assign(ui, { providerId: "", model: "", groupId: "", memberRef: "", verdict: "", origin: "", range: { kind: "all" } });
-          paintFilters();
+          Object.assign(ui, { providerIds: [], models: [], groupIds: [], memberRefs: [], verdicts: [], origins: [], range: { kind: "all" } });
+          paintRange();
+          for (const ctrl of filterCtrls) ctrl.set([]);
+          syncFilterVisibility();
           changed();
         } }) : h("a", { class: "btn btn-primary", href: "#/detect", text: t("history.goDetect") }), "history"));
       return;
@@ -324,9 +463,7 @@ function listView(root, route) {
       else ui.selected.clear();
       paintTable();
     });
-    // 接口只按路由组筛；选了成员时在这里再筛一道。
-    const shown = ui.memberRef ? rows.filter((row) => row.memberRef === ui.memberRef) : rows;
-    const body = h("tbody", {}, shown.map((row) => rowEl(row, allBox)));
+    const body = h("tbody", {}, rows.map((row) => rowEl(row, allBox)));
     fill(tableSlot, h("div", { class: "table-wrap" }, h("table", { class: "tbl tbl-runs" },
       h("thead", {}, h("tr", {},
         h("th", { class: "tight" }, h("span", { class: "check-hit" }, allBox)),
@@ -380,11 +517,12 @@ function listView(root, route) {
     } else if (at >= 0) rows[at] = row;
     else {
       // 新记录：符合当前筛选就放到最前面。
-      if (ui.providerId && row.providerId !== ui.providerId) return;
-      if (ui.model && row.model !== ui.model) return;
-      if (ui.groupId && row.groupId !== ui.groupId) return;
-      if (ui.verdict && row.verdict !== ui.verdict) return;
-      if (ui.origin && row.origin !== ui.origin) return;
+      if (ui.providerIds.length && !ui.providerIds.includes(row.providerId)) return;
+      if (ui.models.length && !ui.models.includes(row.model)) return;
+      if (ui.groupIds.length && !ui.groupIds.includes(row.groupId)) return;
+      if (ui.memberRefs.length && !ui.memberRefs.includes(row.memberRef)) return;
+      if (ui.verdicts.length && !ui.verdicts.includes(row.verdict)) return;
+      if (ui.origins.length && !ui.origins.includes(row.origin)) return;
       const { from, to } = rangeBounds(ui.range);
       if ((from && toMs(row.createdAt) < from) || (to && toMs(row.createdAt) >= to)) return;
       rows.unshift(row);
@@ -398,9 +536,8 @@ function listView(root, route) {
       }
     }, 300);
   }));
-  offs.push(on("providers", paintFilters));
+  offs.push(on("providers", syncFilters));
 
-  paintFilters();
   paintTrend();
   paintTable();
   load(true);
@@ -408,6 +545,7 @@ function listView(root, route) {
   return () => {
     aborter?.abort();
     clearTimeout(timer);
+    for (const ctrl of filterCtrls) ctrl.close();
     for (const off of offs) off();
   };
 }

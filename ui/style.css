@@ -321,6 +321,31 @@ canvas.lf { display: block; width: 100%; height: 96px; }
 .combo .input { padding-right: 26px; text-overflow: ellipsis;
   background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%), linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
   background-position: calc(100% - 14px) 13px, calc(100% - 9px) 13px; background-size: 5px 5px; background-repeat: no-repeat; }
+/* 多选下拉：触发按钮与原生下拉同宽同高、同一个小三角；选中多项时右侧附带计数徽标。 */
+.mselect { position: relative; display: flex; min-width: 0; }
+.mselect-btn { display: flex; align-items: center; gap: 6px; width: 100%; height: var(--ctl); padding: 0 26px 0 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--input-bg); color: var(--text-1); font-size: 13px; text-align: left; cursor: pointer; min-width: 0; transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%), linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 13px, calc(100% - 9px) 13px; background-size: 5px 5px; background-repeat: no-repeat; }
+.mselect-btn:hover { border-color: var(--border-strong); }
+.mselect-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-radius: var(--r-sm); }
+.mselect-btn[disabled] { opacity: .5; cursor: not-allowed; }
+.mselect-btn[data-active="true"] { border-color: color-mix(in srgb, var(--accent) 48%, var(--border)); }
+.mselect-text { flex: 1 1 0; min-width: 0; }
+.mselect-count { flex: none; display: inline-flex; align-items: center; height: 18px; padding: 0 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-text); font-size: 11px; font-weight: 500; line-height: 1; }
+.mselect-pop { display: flex; flex-direction: column; overflow: hidden; padding: 0; max-width: min(380px, calc(100vw - 16px)); }
+.mselect-head { padding: 6px 6px 0; flex: none; }
+.mselect-search { width: 100%; }
+.mselect-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--border); flex: none; }
+.mselect-status { font-size: 11px; color: var(--text-3); min-width: 0; }
+.mselect-acts { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.mselect-act { height: 22px; padding: 0 6px; font-size: 11px; }
+.mselect-list { overflow: auto; min-height: 0; flex: 1 1 auto; padding: 4px; }
+.mselect-list:focus { outline: none; }
+.mselect-opt .check { pointer-events: none; width: 15px; height: 15px; }
+.mselect-opt[aria-selected="true"] { background: transparent; }
+.mselect-opt[aria-selected="true"]:hover, .mselect-opt:hover, .mselect-opt.is-active { background: var(--surface-2); }
+.mselect-ico { display: inline-flex; align-items: center; flex: none; color: var(--v, var(--text-2)); }
+.mselect-opt.is-custom .opt-main span { color: var(--accent-text); }
 .static-value { display: flex; align-items: center; height: var(--ctl); padding: 0 10px; border: 1px dashed var(--border); border-radius: var(--r-sm); color: var(--text-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 dialog.dlg { padding: 0; border: 1px solid var(--border); border-radius: var(--r); background: var(--surface-pop); color: var(--text-1); width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); box-shadow: var(--pop-shadow); overflow: hidden; }
@@ -488,6 +513,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
 .filters .search { flex: 1 1 200px; max-width: 320px; }
 .filters .combo { flex: 0 1 180px; min-width: 132px; }
 .filters .combo .input { width: 100%; flex: 1 1 auto; min-width: 0; }
+.filters .mselect { flex: 0 1 180px; min-width: 132px; }
 .group { border: 1px solid var(--border); border-radius: var(--r); background: var(--surface-1); }
 .group-head { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 10px 4px 6px; }
 .group-toggle { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 32px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: none; cursor: pointer; text-align: left; font-weight: 600; }

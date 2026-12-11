@@ -147,6 +147,7 @@ All data stays on your machine under `<magpie config dir>/fingerprint-lab/` (the
 | `secrets.json` | Only the keys and sensitive headers of providers added by hand in this plugin |
 | `runs/<id>.json` | The full record of each run |
 | `runs-index.json` | Run summaries read by the board, the list and the trends |
+| `runs-index.clean` | Marks a fully saved history index. If absent, the service rebuilds the index from run files on startup |
 | `bank/` | Reference bank |
 | `sdk/` | A newer detector SDK, once downloaded (the bundled `vendor/lmfpd-sdk` is used otherwise) |
 | `service.lock` | The service instance that currently owns the folder (process id, port, start time) |
