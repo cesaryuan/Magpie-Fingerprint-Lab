@@ -308,11 +308,34 @@ function listView(root, route) {
   });
   const filterCtrls = [providerCtrl, modelCtrl, groupCtrl, memberCtrl, verdictCtrl, originCtrl];
 
+  /** 清理覆盖全部历史，先展示受影响的供应商和记录数。 */
+  async function cleanupOrphanedRuns() {
+    const { count, providers, version } = await api.previewOrphanedRuns();
+    if (!count) return toast(t("history.cleanup.empty"));
+    const ok = await confirmDialog({
+      title: t("history.cleanup"),
+      message: t("history.cleanup.message", { n: count, names: providers.join(", ") }),
+      confirm: t("common.delete"), danger: true,
+    });
+    if (!ok) return;
+    try {
+      const { deleted } = await api.deleteOrphanedRuns(version);
+      ui.selected.clear();
+      toast(t("history.deleted", { n: deleted }), "ok");
+      paintTrend();
+      await load(true);
+    } catch (err) {
+      if (err.status !== 409) throw err;
+      toast(t("history.cleanup.changed"), "error");
+    }
+  }
+
   function paintRange() {
     fill(rangeSlot, dateRange({ value: ui.range, onChange: (next) => {
       ui.range = next;
       changed();
-    } }));
+    } }), h("span", { class: "grow" }),
+    button(t("history.cleanup"), { sm: true, icon: "trash", variant: "ghost", onClick: cleanupOrphanedRuns }));
   }
 
   function syncFilterVisibility() {

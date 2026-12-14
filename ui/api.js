@@ -115,6 +115,10 @@ export const api = {
   resample: (id, body) => post(`runs/${enc(id)}/resample`, body),
   verify: (id) => post(`runs/${enc(id)}/verify`),
   deleteRuns: (ids) => post("runs/delete", { ids }),
+  // 预览全部已移除供应商的记录。
+  previewOrphanedRuns: () => get("runs/cleanup/orphaned"),
+  // 只清理已确认的版本。
+  deleteOrphanedRuns: (version) => post("runs/cleanup/orphaned", { version }),
   // 由本地服务写到导出目录，返回 { path, dir }。
   saveExport: (ids) => post("export/save", { ids }),
 

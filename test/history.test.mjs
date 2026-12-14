@@ -40,6 +40,36 @@ test("索引写回前中断，重启保留已完成及新增的详情，并只�
   recovered.close();
 });
 
+/** 覆盖确认期间供应商恢复，以及停用、在跑和归属未知的记录。 */
+test("清理已删除供应商时拒绝过期预览，只删除仍然失去归属的历史", async (t) => {
+  const root = tempDir(t);
+  const service = await startService({ configDir: root, dataDir: join(root, "data"), port: 0, startDelayMs: 60000 });
+  t.after(() => service.close());
+  const { store } = service;
+  const url = service.url + "api/runs/cleanup/orphaned";
+  const headers = { [KEY_HEADER]: service.key, "content-type": "application/json" };
+  store.state.hiddenProviders = [{ id: "off" }];
+  for (const [id, providerId, status = "done"] of [
+    ["old", "gone"], ["restored", "back"], ["hidden", "off"], ["unknown", ""],
+    ["active", "gone", "running"], ["waiting", "gone", "queued"],
+  ]) {
+    store.saveRun({ id, target: { providerId }, status, createdAt: 1, rounds: [] });
+  }
+  const preview = await (await fetch(url, { headers })).json();
+  assert.equal(preview.count, 2);
+  store.state.providers.push({ id: "back", name: "Restored" });
+  const stale = await fetch(url, { method: "POST", headers, body: JSON.stringify({ version: preview.version }) });
+  assert.equal(stale.status, 409);
+  assert.equal(store.rows().length, 6);
+  const fresh = await (await fetch(url, { headers })).json();
+  assert.deepEqual(fresh.providers, ["gone"]);
+  const result = await fetch(url, { method: "POST", headers, body: JSON.stringify({ version: fresh.version }) });
+  assert.equal((await result.json()).deleted, 1);
+  assert.equal(store.getRun("old"), null);
+  assert.equal(store.rows().length, 5);
+  assert.equal((await (await fetch(url, { headers })).json()).count, 0);
+});
+
 test("同毫秒记录可以逐页选全，预览和保存可导出超过 500 条", async (t) => {
   const root = tempDir(t);
   const service = await startService({ configDir: root, dataDir: join(root, "data"), port: 0, startDelayMs: 60000 });
