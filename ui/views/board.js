@@ -1,24 +1,104 @@
-// 看板：供应商 × 模型。每格一张线场小块（最近 12 次判定，线宽 = 严重程度，墨色 = 最新判定）。
+// 看板：路由组与供应商 × 模型。高密度列表/紧凑卡片双视图，支持一键折叠/展开、状态筛选与快速定位。
 import { add, h, icon, mount as fill } from "../dom.js";
 import { t, presetName } from "../i18n.js";
 import { api } from "../api.js";
-import { state, on, isActive, providerById, presetById } from "../store.js";
-import { lineField } from "../linefield.js";
-import { SEVERITY, ABNORMAL, relTime, fmtPct, fmtTime, DEFAULT_CONFIG, routingLabel, memberLabel, memberUsable, memberWhyNot } from "../format.js";
-import { button, select, toast, dialog, field, skeleton, empty, errorState, verdictBadge, statusBadge, keyControl } from "../components/ui.js";
+import { state, on, isActive, providerById, presetById, local } from "../store.js";
+import { lineField, sweepLineFields } from "../linefield.js";
+import { VERDICTS, SEVERITY, ABNORMAL, relTime, fmtPct, fmtTime, DEFAULT_CONFIG, routingLabel, memberLabel, memberUsable, memberWhyNot } from "../format.js";
+import { button, select, combobox, segmented, toast, dialog, field, skeleton, empty, errorState, verdictBadge, statusBadge, keyControl } from "../components/ui.js";
 import { adoptBatch } from "./detect.js";
 
-const ui = { abnormal: false, providerId: "", q: "", collapsed: new Set() };
+const ui = {
+  verdict: "", // "" | "abnormal" | "checked" | "match" | "doubt" | "mismatch" | "other" | "never"
+  scope: "all", // "all" | "groups" | "providers"
+  target: "", // "" | "group:<id>" | "provider:<id>"
+  q: "",
+  view: local.get("board.view") === "grid" ? "grid" : "list",
+  collapsed: new Set(),
+  filterCollapsed: new Set(),
+};
 
-function stripColumns(cell) {
+const isFiltering = () => Boolean(ui.q.trim() || ui.target || ui.verdict);
+const activeCollapseSet = () => (isFiltering() ? ui.filterCollapsed : ui.collapsed);
+
+function recentList(cell) {
   let recent = Array.isArray(cell.recent) ? cell.recent.filter(Boolean) : [];
   // 约定没写顺序：若第一项等于最新判定而最后一项不等，说明是新的在前，翻过来。
   const last = cell.last?.verdict;
   if (recent.length > 1 && last && recent[0] === last && recent[recent.length - 1] !== last) recent = [...recent].reverse();
-  return recent.slice(-12).map((verdict) => ({
+  return recent.slice(-12);
+}
+
+function stripColumns(recent) {
+  return recent.map((verdict) => ({
     level: SEVERITY[verdict] || 1,
     tall: verdict === "unlisted" || verdict === "failed" ? 0.5 : 1,
+    ink: `--verdict-${VERDICTS.includes(verdict) ? verdict : "unlisted"}`,
   }));
+}
+
+function stripTitle(recent) {
+  if (!recent.length) return t("board.never");
+  const counts = {};
+  for (const verdict of recent) counts[verdict] = (counts[verdict] || 0) + 1;
+  const detail = VERDICTS.filter((v) => counts[v]).map((v) => `${t(`verdict.${v}`)} ${counts[v]}`).join(t("list.sep"));
+  return t("board.recentTip", { n: recent.length, detail });
+}
+
+function matchesVerdict(last, filter) {
+  if (!filter) return true;
+  const v = last?.verdict || "";
+  if (filter === "abnormal") return Boolean(v && ABNORMAL.has(v));
+  if (filter === "checked") return Boolean(v);
+  if (filter === "match") return v === "match";
+  if (filter === "doubt") return v === "weak" || v === "family";
+  if (filter === "mismatch") return v === "mismatch";
+  if (filter === "other") return v === "unlisted" || v === "failed";
+  if (filter === "never") return !v;
+  return true;
+}
+
+function summarize(items) {
+  const s = { total: items.length, checked: 0, match: 0, weak: 0, family: 0, doubt: 0, mismatch: 0, unlisted: 0, failed: 0, other: 0, never: 0, abnormal: 0 };
+  for (const item of items) {
+    const v = item?.last?.verdict;
+    if (!v) {
+      s.never += 1;
+      continue;
+    }
+    s.checked += 1;
+    if (v === "match") s.match += 1;
+    else if (v === "weak") {
+      s.weak += 1;
+      s.doubt += 1;
+    } else if (v === "family") {
+      s.family += 1;
+      s.doubt += 1;
+    } else if (v === "mismatch") s.mismatch += 1;
+    else if (v === "unlisted") {
+      s.unlisted += 1;
+      s.other += 1;
+    } else if (v === "failed") {
+      s.failed += 1;
+      s.other += 1;
+    }
+    if (ABNORMAL.has(v)) s.abnormal += 1;
+  }
+  return s;
+}
+
+function healthBar(stats, cls = "hbar") {
+  const segs = [
+    ["match", stats.match],
+    ["weak", stats.weak],
+    ["family", stats.family],
+    ["mismatch", stats.mismatch],
+    ["unlisted", stats.unlisted],
+    ["failed", stats.failed],
+    ["none", stats.never],
+  ].filter(([, n]) => n > 0);
+  return h("span", { class: cls, "aria-hidden": "true" },
+    segs.map(([v, n]) => h("i", { dataset: { v }, style: { flexGrow: String(n) } })));
 }
 
 function openCheckup(provider) {
@@ -146,56 +226,68 @@ export function mount(root) {
   let error = null;
   let loading = true;
   let reloadTimer = 0;
+  let visibleKeys = [];
+  let targetCombo = null;
+  let scopeSeg = null;
+  let lastScopeKey = "";
+  let sectionSyncs = [];
+  let activeRunKey = "";
   const offs = [];
 
+  const body = h("div", { class: "stack gap-8" });
   const summary = h("div", {});
-  const toolbar = h("div", { class: "filters" });
-  const body = h("div", { class: "stack gap-12" });
+  const toolbar = h("div", { class: "board-toolbar filters" });
   add(root, summary, toolbar, body);
 
-  const abnormalBtn = button(t("board.onlyAbnormal"), { sm: true, onClick: () => {
-    ui.abnormal = !ui.abnormal;
-    abnormalBtn.setAttribute("aria-pressed", ui.abnormal ? "true" : "false");
-    abnormalBtn.classList.toggle("btn-primary", ui.abnormal);
-    render();
-  } });
-  abnormalBtn.setAttribute("aria-pressed", ui.abnormal ? "true" : "false");
-  abnormalBtn.classList.toggle("btn-primary", ui.abnormal);
+  const scopeSlot = h("span", { class: "board-scope-slot" });
+  const targetSlot = h("span", { class: "board-target-slot" });
+
   const search = h("input", { class: "input search", type: "search", placeholder: t("board.search"), "aria-label": t("board.search"), value: ui.q });
   search.addEventListener("input", () => {
     ui.q = search.value;
+    ui.filterCollapsed.clear();
     render();
   });
-  const providerSlot = h("span", {});
-  const updated = h("span", { class: "small faint mono right" });
-  const refreshBtn = button("", { icon: "refresh", sm: true, variant: "ghost", title: t("common.refresh"), onClick: () => load(false) });
-  add(toolbar, abnormalBtn, providerSlot, search, updated, refreshBtn);
 
-  function paintProviderFilter() {
-    fill(providerSlot, select({
-      aria: t("col.provider"), value: ui.providerId,
-      options: [{ value: "", label: t("filter.allProviders") }, ...state.providers.map((p) => ({ value: p.id, label: presetName(p.name) }))],
-      onChange: (id) => {
-        ui.providerId = id;
-        render();
-      },
-    }));
-  }
-
-  async function load(quiet) {
-    if (!quiet) {
-      loading = !data;
-      error = null;
-      render();
-    }
-    try {
-      data = await api.board();
-      error = null;
-    } catch (err) {
-      if (!quiet || !data) error = err;
-    }
-    loading = false;
+  const abnormalBtn = button(t("board.onlyAbnormal"), { sm: true, onClick: () => {
+    ui.verdict = ui.verdict === "abnormal" ? "" : "abnormal";
+    ui.filterCollapsed.clear();
+    syncToolbar();
     render();
+  } });
+
+  const foldBtn = h("button", { type: "button", class: "btn btn-sm", onClick: () => {
+    if (!visibleKeys.length) return;
+    const set = activeCollapseSet();
+    const anyOpen = visibleKeys.some((k) => !set.has(k));
+    if (anyOpen) for (const k of visibleKeys) set.add(k);
+    else for (const k of visibleKeys) set.delete(k);
+    render();
+  } });
+
+  const viewSeg = segmented({
+    label: t("board.view.label"),
+    value: ui.view,
+    options: [
+      { value: "list", label: t("board.view.list"), icon: "list" },
+      { value: "grid", label: t("board.view.grid"), icon: "board" },
+    ],
+    onChange: (next) => {
+      ui.view = next;
+      local.set("board.view", next);
+      render();
+    },
+  });
+
+  const updated = h("span", { class: "small faint mono board-updated" });
+  const refreshBtn = button("", { icon: "refresh", sm: true, variant: "ghost", title: t("common.refresh"), onClick: () => load(false) });
+
+  const rightCluster = h("div", { class: "board-toolbar-right" }, foldBtn, viewSeg, updated, refreshBtn);
+  add(toolbar, scopeSlot, targetSlot, search, abnormalBtn, rightCluster);
+
+  function currentGroups() {
+    return Array.isArray(data?.groups) ? data.groups
+      : state.groups.map((group) => ({ ...group, members: (group.members || []).map((member) => ({ ...member, last: null, counts: {}, recent: [] })) }));
   }
 
   function allCells() {
@@ -213,82 +305,308 @@ export function mount(root) {
     return cells;
   }
 
+  function targetOptions() {
+    const groups = currentGroups();
+    const hasGroups = groups.length > 0;
+    const opts = [{ value: "", label: hasGroups ? t("board.allTargets") : t("filter.allProviders") }];
+    for (const group of groups) {
+      const stats = summarize(group.members || []);
+      const chips = [{ text: t("group.term") }];
+      if (stats.abnormal) chips.push({ text: String(stats.abnormal), cls: "bad" });
+      opts.push({
+        value: `group:${group.id}`,
+        label: group.name || group.id,
+        sub: t("board.checkedRatio", { checked: stats.checked, total: stats.total }),
+        chips,
+      });
+    }
+    const cellsByProvider = new Map();
+    for (const cell of allCells()) {
+      if (!cellsByProvider.has(cell.providerId)) cellsByProvider.set(cell.providerId, []);
+      cellsByProvider.get(cell.providerId).push(cell);
+    }
+    for (const provider of state.providers) {
+      const list = cellsByProvider.get(provider.id) || [];
+      const stats = summarize(list);
+      const chips = [{ text: t(provider.kind === "gateway" ? "kind.gateway" : "kind.key"), cls: provider.kind === "gateway" ? "" : "accent" }];
+      if (stats.abnormal) chips.push({ text: String(stats.abnormal), cls: "bad" });
+      opts.push({
+        value: `provider:${provider.id}`,
+        label: presetName(provider.name),
+        sub: t("board.checkedRatio", { checked: stats.checked, total: stats.total }),
+        chips,
+      });
+    }
+    return opts;
+  }
+
+  function mountTargetPicker() {
+    targetCombo = combobox({
+      value: ui.target,
+      options: targetOptions,
+      aria: t("board.pickTarget"),
+      placeholder: t("board.pickTarget"),
+      onChange: (next) => {
+        ui.target = next;
+        ui.filterCollapsed.clear();
+        if (next.startsWith("group:") && ui.scope === "providers") ui.scope = "all";
+        if (next.startsWith("provider:") && ui.scope === "groups") ui.scope = "all";
+        render();
+      },
+    });
+    fill(targetSlot, targetCombo);
+  }
+
+  function syncToolbar() {
+    const onAbnormal = ui.verdict === "abnormal";
+    abnormalBtn.setAttribute("aria-pressed", onAbnormal ? "true" : "false");
+    abnormalBtn.classList.toggle("btn-primary", onAbnormal);
+    if (targetCombo && targetCombo.get() !== ui.target) targetCombo.set(ui.target);
+    const set = activeCollapseSet();
+    const anyOpen = visibleKeys.some((k) => !set.has(k));
+    foldBtn.disabled = visibleKeys.length === 0;
+    const foldLabel = anyOpen ? t("board.collapseAll") : t("board.expandAll");
+    foldBtn.title = foldLabel;
+    foldBtn.setAttribute("aria-label", foldLabel);
+    fill(foldBtn, icon(anyOpen ? "fold" : "unfold", 14), h("span", { text: foldLabel }));
+    for (const sync of sectionSyncs) sync();
+  }
+
+  function paintScope(groupCount, providerCount) {
+    if (!groupCount) {
+      scopeSlot.hidden = true;
+      fill(scopeSlot, null);
+      scopeSeg = null;
+      lastScopeKey = "";
+      if (ui.scope !== "all") ui.scope = "all";
+      return;
+    }
+    scopeSlot.hidden = false;
+    const key = `${groupCount}:${providerCount}`;
+    if (scopeSeg && key === lastScopeKey) {
+      scopeSeg.set(ui.scope);
+      return;
+    }
+    lastScopeKey = key;
+    scopeSeg = segmented({
+      label: t("detect.targetType"),
+      value: ui.scope,
+      options: [
+        { value: "all", label: t("board.scope.all") },
+        { value: "groups", label: `${t("board.scope.groups")} ${groupCount}` },
+        { value: "providers", label: `${t("board.scope.providers")} ${providerCount}` },
+      ],
+      onChange: (next) => {
+        ui.scope = next;
+        if (next === "groups" && ui.target.startsWith("provider:")) ui.target = "";
+        if (next === "providers" && ui.target.startsWith("group:")) ui.target = "";
+        syncToolbar();
+        render();
+      },
+    });
+    fill(scopeSlot, scopeSeg);
+  }
+
+  async function load(quiet) {
+    if (!quiet) {
+      loading = !data;
+      error = null;
+      render();
+    }
+    try {
+      data = await api.board();
+      error = null;
+    } catch (err) {
+      if (!quiet || !data) error = err;
+    }
+    loading = false;
+    targetCombo?.set(ui.target);
+    render();
+  }
+
+  function statBtn(label, n, v, filterKey, sub) {
+    const active = ui.verdict === filterKey;
+    const btn = h("button", {
+      type: "button",
+      class: "bsum-item",
+      dataset: v ? { v } : {},
+      "aria-pressed": active ? "true" : "false",
+      onClick: () => {
+        ui.verdict = ui.verdict === filterKey ? "" : filterKey;
+        ui.filterCollapsed.clear();
+        render();
+      },
+    },
+    h("span", { class: "bsum-n" }, h("b", { text: String(n) }), sub ? h("small", { class: "mono faint", text: sub }) : null),
+    h("span", { class: "bsum-label" }, v && v !== "none" ? icon(`v-${v}`, 12) : null, h("span", { text: label })));
+    return btn;
+  }
+
+  function renderSummary(items) {
+    const s = summarize(items);
+    fill(summary, h("div", { class: "board-summary" },
+      h("div", { class: "bsum-row" },
+        statBtn(t("board.sum.checked"), s.checked, "", "checked", s.total ? `/${s.total}` : ""),
+        statBtn(t("board.sum.match"), s.match, "match", "match"),
+        statBtn(t("board.sum.doubt"), s.doubt, "weak", "doubt"),
+        statBtn(t("board.sum.mismatch"), s.mismatch, "mismatch", "mismatch"),
+        s.other || ui.verdict === "other" ? statBtn(t("board.sum.other"), s.other, "unlisted", "other") : null,
+        statBtn(t("board.sum.never"), s.never, "none", "never")),
+      s.total ? healthBar(s, "bsum-bar") : null));
+  }
+
+  function groupStatsEl(stats) {
+    const items = [];
+    if (stats.match) items.push(h("span", { class: "gstat", dataset: { v: "match" }, title: `${t("board.sum.match")} ${stats.match}` }, icon("v-match", 11), h("span", { text: String(stats.match) })));
+    if (stats.doubt) items.push(h("span", { class: "gstat", dataset: { v: "weak" }, title: `${t("board.sum.doubt")} ${stats.doubt}` }, icon("v-weak", 11), h("span", { text: String(stats.doubt) })));
+    if (stats.mismatch) items.push(h("span", { class: "gstat", dataset: { v: "mismatch" }, title: `${t("board.sum.mismatch")} ${stats.mismatch}` }, icon("v-mismatch", 11), h("span", { text: String(stats.mismatch) })));
+    if (stats.other) items.push(h("span", { class: "gstat", dataset: { v: "unlisted" }, title: `${t("board.sum.other")} ${stats.other}` }, icon("v-unlisted", 11), h("span", { text: String(stats.other) })));
+    if (stats.never && stats.checked) items.push(h("span", { class: "gstat", dataset: { v: "none" }, title: `${t("board.sum.never")} ${stats.never}` }, h("span", { text: `— ${stats.never}` })));
+    return h("span", { class: "group-stats" },
+      items.length ? h("span", { class: "gstats-pills mono" }, items) : h("span", { class: "small faint", text: t("board.never") }),
+      stats.total ? healthBar(stats, "hbar") : null,
+      h("span", { class: "gstats-ratio mono faint", title: t("board.checkedRatio", { checked: stats.checked, total: stats.total }), text: `${stats.checked}/${stats.total}` }));
+  }
+
+  function sectionHead(title, keys, abnormalCount) {
+    const foldSecBtn = h("button", { type: "button", class: "btn btn-ghost btn-sm board-sec-fold", onClick: () => {
+      const cur = activeCollapseSet();
+      const anyOpen = keys.some((k) => !cur.has(k));
+      if (anyOpen) for (const k of keys) cur.add(k);
+      else for (const k of keys) cur.delete(k);
+      render();
+    } });
+    const syncBtn = () => {
+      const anyOpen = keys.some((k) => !activeCollapseSet().has(k));
+      const label = anyOpen ? t("board.collapseSection") : t("board.expandSection");
+      foldSecBtn.title = label;
+      foldSecBtn.setAttribute("aria-label", label);
+      fill(foldSecBtn, icon(anyOpen ? "fold" : "unfold", 13), h("span", { text: label }));
+    };
+    syncBtn();
+    sectionSyncs.push(syncBtn);
+    return h("div", { class: "board-sec-head" },
+      h("h2", { class: "board-heading", text: title }),
+      h("span", { class: "mono small faint", text: String(keys.length) }),
+      abnormalCount ? h("span", { class: "verdict small", dataset: { v: "mismatch" } }, icon("warn", 11), h("span", { text: t("board.groupBad", { n: abnormalCount }) })) : null,
+      h("span", { class: "grow" }),
+      foldSecBtn);
+  }
+
   function render() {
+    sectionSyncs = [];
     if (loading) {
       fill(summary, null);
+      visibleKeys = [];
+      syncToolbar();
       fill(body, skeleton(8, [22, 14, 30, 12]));
+      sweepLineFields();
       return;
     }
     if (error && !data) {
       fill(summary, null);
+      visibleKeys = [];
+      syncToolbar();
       fill(body, errorState(t("board.loadFailed"), error, () => load(false)));
+      sweepLineFields();
       return;
     }
+
     const cells = allCells();
-    const checked = cells.filter((cell) => cell.last && cell.last.verdict);
-    const count = (set) => checked.filter((cell) => set.includes(cell.last.verdict)).length;
-    const other = count(["unlisted", "failed"]);
-    fill(summary, h("div", { class: "summary" },
-      stat(t("board.sum.checked"), checked.length, ""),
-      stat(t("board.sum.match"), count(["match"]), "match"),
-      stat(t("board.sum.doubt"), count(["weak", "family"]), "weak"),
-      stat(t("board.sum.mismatch"), count(["mismatch"]), "mismatch"),
-      other ? stat(t("board.sum.other"), other, "unlisted") : null,
-      stat(t("board.sum.never"), cells.length - checked.length, "none")));
+    const groupList = currentGroups();
     updated.textContent = data?.updatedAt ? t("board.updatedAt", { when: fmtTime(data.updatedAt) }) : "";
 
-    // 路由组：看板接口带了就用它的（含每个成员的最近结果）；还没带时用 bootstrap 里的成员表画“未检测”的空格。
-    const groupList = Array.isArray(data?.groups) ? data.groups
-      : state.groups.map((group) => ({ ...group, members: (group.members || []).map((member) => ({ ...member, last: null, counts: {}, recent: [] })) }));
+    // 如果上次选中的目标已不存在，静默清空。
+    if (ui.target) {
+      const validTarget = (ui.target.startsWith("group:") && groupList.some((g) => `group:${g.id}` === ui.target))
+        || (ui.target.startsWith("provider:") && (state.providers.some((p) => `provider:${p.id}` === ui.target) || cells.some((c) => `provider:${c.providerId}` === ui.target)));
+      if (!validTarget) ui.target = "";
+    }
+
+    const providerCount = new Set(cells.map((c) => c.providerId)).size;
+    paintScope(groupList.length, providerCount);
+
+    const summaryItems = ui.scope === "groups"
+      ? groupList.flatMap((g) => g.members || [])
+      : (cells.length ? cells : groupList.flatMap((g) => g.members || []));
+    renderSummary(summaryItems);
+
     if (!cells.length && !groupList.length) {
+      visibleKeys = [];
+      syncToolbar();
       fill(body, empty(t("board.empty"), h("a", { class: "btn", href: "#/settings/providers", text: t("detect.addProvider") }), "board"));
+      sweepLineFields();
       return;
     }
+
     const q = ui.q.trim().toLowerCase();
-    const visible = cells.filter((cell) => {
-      if (ui.providerId && cell.providerId !== ui.providerId) return false;
-      if (ui.abnormal && !(cell.last && ABNORMAL.has(cell.last.verdict))) return false;
-      if (q && !`${cell.model} ${cell.providerName} ${cell.last?.topName || ""}`.toLowerCase().includes(q)) return false;
+    const targetGroupId = ui.target.startsWith("group:") ? ui.target.slice(6) : "";
+    const targetProviderId = ui.target.startsWith("provider:") ? ui.target.slice(9) : "";
+
+    const showGroups = ui.scope !== "providers" && !targetGroupId ? true : Boolean(targetGroupId);
+    const showProviders = ui.scope !== "groups" && !targetGroupId;
+
+    const visibleCells = showProviders ? cells.filter((cell) => {
+      if (targetProviderId && cell.providerId !== targetProviderId) return false;
+      if (!matchesVerdict(cell.last, ui.verdict)) return false;
+      if (q && !`${cell.model} ${cell.providerName} ${cell.last?.topName || ""} ${cell.last?.top || ""}`.toLowerCase().includes(q)) return false;
       return true;
-    });
-    // 同样的筛选（仅看异常 / 供应商 / 搜索）也作用在路由组的成员上。
+    }) : [];
+
     const memberOk = (group, member) => {
-      if (ui.providerId && member.providerId !== ui.providerId) return false;
-      if (ui.abnormal && !(member.last && ABNORMAL.has(member.last.verdict))) return false;
-      if (q && !`${member.model} ${member.providerName || member.providerId} ${group.name} ${member.last?.topName || ""}`.toLowerCase().includes(q)) return false;
+      if (targetGroupId && group.id !== targetGroupId) return false;
+      if (targetProviderId && member.providerId !== targetProviderId) return false;
+      if (!matchesVerdict(member.last, ui.verdict)) return false;
+      if (q && !`${member.model} ${member.providerName || member.providerId} ${member.keyHint || ""} ${group.name || group.id} ${member.last?.topName || ""} ${member.last?.top || ""}`.toLowerCase().includes(q)) return false;
       return true;
     };
-    const routeBlocks = groupList.map((group) => [group, (group.members || []).filter((member) => memberOk(group, member))]).filter(([, members]) => members.length);
-    if (!visible.length && !routeBlocks.length) {
-      fill(body, empty(ui.abnormal && !q && !ui.providerId ? t("board.noAbnormal") : t("board.noMatch"),
+    const routeBlocks = showGroups
+      ? groupList.map((group) => [group, (group.members || []).filter((member) => memberOk(group, member))]).filter(([, members]) => members.length)
+      : [];
+
+    if (!visibleCells.length && !routeBlocks.length) {
+      visibleKeys = [];
+      syncToolbar();
+      fill(body, empty(ui.verdict === "abnormal" && !q && !ui.target ? t("board.noAbnormal") : t("board.noMatch"),
         button(t("filter.clear"), { onClick: () => {
-          ui.abnormal = false;
+          ui.verdict = "";
+          ui.scope = "all";
+          ui.target = "";
           ui.q = "";
-          ui.providerId = "";
+          ui.filterCollapsed.clear();
           search.value = "";
-          abnormalBtn.setAttribute("aria-pressed", "false");
-          abnormalBtn.classList.remove("btn-primary");
-          paintProviderFilter();
           render();
         } }), "board"));
+      sweepLineFields();
       return;
     }
+
     // 分组顺序跟 state.providers 走（服务端排好的顺序）；列表里已经没有的供应商排在后面。
-    const groups = new Map();
-    for (const provider of state.providers) groups.set(provider.id, []);
-    for (const cell of visible) {
-      if (!groups.has(cell.providerId)) groups.set(cell.providerId, []);
-      groups.get(cell.providerId).push(cell);
+    const providerMap = new Map();
+    for (const provider of state.providers) providerMap.set(provider.id, []);
+    for (const cell of visibleCells) {
+      if (!providerMap.has(cell.providerId)) providerMap.set(cell.providerId, []);
+      providerMap.get(cell.providerId).push(cell);
     }
-    const providerBlocks = [...groups.entries()].filter(([, list]) => list.length).map(([providerId, list]) => groupEl(providerId, list));
+    const providerEntries = [...providerMap.entries()].filter(([, list]) => list.length);
+
+    const routeKeys = routeBlocks.map(([group]) => `group:${group.id}`);
+    const providerKeys = providerEntries.map(([providerId]) => `provider:${providerId}`);
+    visibleKeys = [...routeKeys, ...providerKeys];
+    syncToolbar();
+
+    const routeBad = routeBlocks.reduce((acc, [, members]) => acc + members.filter((m) => m.last && ABNORMAL.has(m.last.verdict)).length, 0);
+    const providerBad = providerEntries.reduce((acc, [, list]) => acc + list.filter((c) => c.last && ABNORMAL.has(c.last.verdict)).length, 0);
+
     fill(body,
-      routeBlocks.length ? h("h2", { class: "board-heading", text: t("group.term") }) : null,
+      routeBlocks.length ? sectionHead(t("group.term"), routeKeys, routeBad) : null,
       routeBlocks.map(([group, members]) => routeGroupEl(group, members)),
-      routeBlocks.length && providerBlocks.length ? h("h2", { class: "board-heading", text: t("board.providers") }) : null,
-      providerBlocks);
+      providerEntries.length && (routeBlocks.length || groupList.length) ? sectionHead(t("board.providers"), providerKeys, providerBad) : null,
+      providerEntries.map(([providerId, list]) => providerGroupEl(providerId, list)));
+    sweepLineFields();
   }
 
-  // 一个路由组：和供应商分组同一套折叠；里面每个成员一格。
+  // 一个路由组：和供应商分组同一套折叠；支持紧凑列表与紧凑卡片。
   function memberCell(group, member) {
     const usable = memberUsable(member);
     const provider = providerById(member.providerId);
@@ -307,124 +625,244 @@ export function mount(root) {
     };
   }
 
-  function routeGroupEl(group, members) {
-    const key = `group:${group.id}`;
-    const open = !ui.collapsed.has(key);
-    const all = group.members || [];
-    const checked = group.summary?.checked ?? all.filter((member) => member.last?.verdict).length;
-    const bad = all.filter((member) => member.last && ABNORMAL.has(member.last.verdict)).length;
-    const cells = () => members.map((member) => cellEl(memberCell(group, member)));
-    const grid = h("div", { class: "group-grid", hidden: !open }, open ? cells() : null);
+  function renderItemsContainer(items, { isMember = false } = {}) {
+    if (ui.view === "grid") {
+      return h("div", { class: "group-grid" }, items.map(cardEl));
+    }
+    return h("div", { class: "board-rows" },
+      h("div", { class: "board-cols", "aria-hidden": "true" },
+        h("span", { text: t(isMember ? "board.col.member" : "board.col.target") }),
+        h("span", { text: t("board.col.verdict") }),
+        h("span", { text: t("board.col.detected") }),
+        h("span", { class: "right-txt", text: t("board.col.conf") }),
+        h("span", { text: t("board.col.recent") }),
+        h("span", { class: "right-txt", text: t("board.col.runs") }),
+        h("span", {})),
+      items.map((cell) => rowEl(cell)));
+  }
+
+  function buildGroupSection({ key, label, chips, stats, open, buildContent, checkupBtn }) {
+    const content = h("div", { class: "board-group-body", hidden: !open }, open ? buildContent() : null);
     const toggleBtn = h("button", { type: "button", class: "group-toggle", "aria-expanded": open ? "true" : "false" },
-      icon("right", 14), h("span", { class: "ellipsis", text: group.name || group.id }),
-      group.routing ? h("span", { class: "chip", text: routingLabel(group.routing) }) : null,
-      group.off ? h("span", { class: "chip off", text: t("common.off") }) : null,
-      h("span", { class: "small faint mono", text: `${t("group.membersN", { n: group.summary?.members ?? all.length })} · ${t("group.summary", { checked, members: group.summary?.members ?? all.length })}` }),
-      bad ? h("span", { class: "verdict", dataset: { v: "mismatch" } }, icon("warn", 12), h("span", { text: t("board.groupBad", { n: bad }) })) : null);
+      icon("right", 14),
+      h("span", { class: "group-name ellipsis", text: label, title: label }),
+      chips,
+      groupStatsEl(stats));
     toggleBtn.addEventListener("click", () => {
       const now = toggleBtn.getAttribute("aria-expanded") !== "true";
       toggleBtn.setAttribute("aria-expanded", now ? "true" : "false");
+      const set = activeCollapseSet();
       if (now) {
-        ui.collapsed.delete(key);
-        if (!grid.childElementCount) fill(grid, cells());
-      } else ui.collapsed.add(key);
-      grid.hidden = !now;
+        set.delete(key);
+        if (!content.childElementCount) fill(content, buildContent());
+      } else {
+        set.add(key);
+      }
+      content.hidden = !now;
+      syncToolbar();
     });
-    return h("section", { class: "group", "aria-label": group.name || group.id },
-      h("div", { class: "group-head" }, toggleBtn,
-        button(t("board.checkup"), { sm: true, icon: "detect", disabled: !all.some(memberUsable), onClick: () => openGroupCheckup(group) })),
-      grid);
+    const health = stats.mismatch ? "mismatch" : stats.abnormal ? "abnormal" : "ok";
+    return h("section", { class: "group board-group", dataset: { health }, "aria-label": label },
+      h("div", { class: "group-head" }, toggleBtn, checkupBtn),
+      content);
   }
 
-  function stat(label, n, v) {
-    return h("div", { class: "cellx", dataset: v ? { v } : {} }, h("span", { class: "n", text: String(n) }),
-      h("span", { class: "label row gap-4" }, v && v !== "none" ? icon(`v-${v}`, 12) : null, h("span", { text: label })));
+  function routeGroupEl(group, members) {
+    const key = `group:${group.id}`;
+    const open = !activeCollapseSet().has(key);
+    const all = group.members || [];
+    const stats = summarize(members);
+    const chips = [
+      group.routing ? h("span", { class: "chip", text: routingLabel(group.routing) }) : null,
+      group.off ? h("span", { class: "chip off", text: t("common.off") }) : null,
+    ];
+    return buildGroupSection({
+      key,
+      label: group.name || group.id,
+      chips,
+      stats,
+      open,
+      buildContent: () => renderItemsContainer(members.map((member) => memberCell(group, member)), { isMember: true }),
+      checkupBtn: button(t("board.checkup"), { sm: true, variant: "ghost", icon: "detect", disabled: !all.some(memberUsable), onClick: () => openGroupCheckup(group) }),
+    });
   }
 
-  function groupEl(providerId, cells) {
+  function providerGroupEl(providerId, cells) {
+    const key = `provider:${providerId}`;
     const provider = providerById(providerId);
     const name = provider?.name || cells[0]?.providerName || providerId;
-    const open = !ui.collapsed.has(providerId);
-    const bad = cells.filter((cell) => cell.last && ABNORMAL.has(cell.last.verdict)).length;
-    const grid = h("div", { class: "group-grid", hidden: !open }, open ? cells.map(cellEl) : null);
-    const toggleBtn = h("button", { type: "button", class: "group-toggle", "aria-expanded": open ? "true" : "false" },
-      icon("right", 14), h("span", { class: "ellipsis", text: name }),
+    const open = !activeCollapseSet().has(key);
+    const stats = summarize(cells);
+    const chips = [
       provider ? h("span", { class: `chip ${provider.kind === "gateway" ? "" : "accent"}`, text: t(provider.kind === "gateway" ? "kind.gateway" : "kind.key") }) : null,
       provider?.unlisted ? h("span", { class: "chip", text: t("prov.unlisted") }) : null,
       provider?.off && provider.source === "manual" ? h("span", { class: "chip off", text: t("common.off") }) : null,
-      h("span", { class: "small faint mono", text: t("board.groupCount", { n: cells.length }) }),
-      bad ? h("span", { class: "verdict", dataset: { v: "mismatch" } }, icon("warn", 12), h("span", { text: t("board.groupBad", { n: bad }) })) : null);
-    toggleBtn.addEventListener("click", () => {
-      const now = toggleBtn.getAttribute("aria-expanded") !== "true";
-      toggleBtn.setAttribute("aria-expanded", now ? "true" : "false");
-      if (now) {
-        ui.collapsed.delete(providerId);
-        if (!grid.childElementCount) fill(grid, cells.map(cellEl));
-      } else ui.collapsed.add(providerId);
-      grid.hidden = !now;
+    ];
+    return buildGroupSection({
+      key,
+      label: name,
+      chips,
+      stats,
+      open,
+      buildContent: () => renderItemsContainer(cells, { isMember: false }),
+      checkupBtn: provider ? button(t("board.checkup"), { sm: true, variant: "ghost", icon: "detect", disabled: !(provider.models || []).length, onClick: () => openCheckup(provider) }) : null,
     });
-    return h("section", { class: "group", "aria-label": name },
-      h("div", { class: "group-head" }, toggleBtn,
-        provider ? button(t("board.checkup"), { sm: true, icon: "detect", disabled: !(provider.models || []).length, onClick: () => openCheckup(provider) }) : null),
-      grid);
   }
 
-  function cellEl(cell) {
+  function viewModel(cell) {
     const last = cell.last;
     const v = last?.verdict || "none";
-    // 路由组成员的格子带 memberRef：标题是 供应商名 · 密钥尾号，模型放在第二行。
     const isMember = Boolean(cell.memberRef);
     const active = [...state.runs.values()].some((run) => isActive(run) && (isMember
       ? run.group?.id === cell.groupId && run.group?.ref === cell.memberRef
       : !run.group && run.target?.providerId === cell.providerId && run.target?.model === cell.model));
     const detectHref = cell.detectHref === undefined ? `#/detect?provider=${encodeURIComponent(cell.providerId)}&model=${encodeURIComponent(cell.model)}` : cell.detectHref;
     const trendHref = cell.trendHref || `#/history?provider=${encodeURIComponent(cell.providerId)}&model=${encodeURIComponent(cell.model)}&trend=1`;
+    const lastRunHref = last?.id ? `#/history/${encodeURIComponent(last.id)}` : null;
     const title = cell.title || cell.model;
-    const el = h("article", { class: `cell${cell.dim ? " dim" : ""}`, dataset: { v }, "aria-label": title });
-    add(el, h("div", { class: "cell-top" }, h("span", { class: `${isMember ? "" : "cell-model "}ellipsis grow`, text: title, title }),
-      active ? statusBadge("running", t("run.status.running")) : last ? verdictBadge(v, t(`verdict.${v}`)) : cell.note ? null : h("span", { class: "small faint", text: t("board.never") })));
-    if (cell.note) add(el, h("p", { class: "small faint", text: cell.note }));
-    if (cell.sub || cell.tag) {
-      add(el, h("div", { class: "cell-meta faint" }, h("span", { class: "cell-model ellipsis grow", text: cell.sub || "", title: cell.sub || "" }),
-        cell.tag ? h("span", { class: "chip off", text: cell.tag }) : null));
-    }
-    if (!last) {
-      el.dataset.empty = "";
-      add(el, lineField({ mode: "strip", slots: 12, columns: [] }),
-        h("div", { class: "cell-actions" }, detectHref ? h("a", { class: "btn btn-ghost btn-sm", href: detectHref, text: t("board.detect") }) : null));
-      return el;
-    }
+    const recent = recentList(cell);
     const total = Object.values(cell.counts || {}).reduce((a, b) => a + (Number(b) || 0), 0);
     const badCount = (cell.counts?.mismatch || 0) + (cell.counts?.family || 0);
-    add(el, 
-      lineField({ mode: "strip", slots: 12, columns: stripColumns(cell), ink: `--verdict-${v === "none" ? "unlisted" : v}` }),
-      h("div", { class: "cell-meta" }, h("span", { class: "ellipsis grow", text: last.topName || last.top || t("result.noTop"), title: last.top || "" }),
-        h("span", { class: "mono", text: last.probability === null || last.probability === undefined ? "—" : fmtPct(last.probability) })),
-      h("div", { class: "cell-meta faint" }, h("span", { class: "grow ellipsis", text: relTime(last.createdAt), title: fmtTime(last.createdAt, { seconds: true }) }),
-        total ? h("span", { class: "mono small", text: badCount ? t("board.cellCounts.bad", { n: total, k: badCount }) : t("board.cellCounts", { n: total }) }) : null),
-      h("div", { class: "cell-actions" },
-        detectHref ? h("a", { class: "btn btn-ghost btn-sm", href: detectHref, text: t("board.detect") }) : null,
-        h("a", { class: "btn btn-ghost btn-sm", href: trendHref, text: t("board.trend") }),
-        h("a", { class: "btn btn-ghost btn-sm", href: `#/history/${encodeURIComponent(last.id)}`, text: t("board.lastRun") })));
+    const diff = Boolean(last && (v === "mismatch" || v === "family" || v === "unlisted"));
+    const topText = last ? (last.topName || last.top || t("result.noTop")) : "";
+    const probText = last && last.probability !== null && last.probability !== undefined ? fmtPct(last.probability) : "—";
+    return { last, v, isMember, active, detectHref, trendHref, lastRunHref, title, recent, total, badCount, diff, topText, probText };
+  }
+
+  function iconAction(href, iconName, label) {
+    if (!href) return null;
+    return h("a", { class: "btn btn-ghost btn-icon board-act", href, title: label, "aria-label": label }, icon(iconName, 13));
+  }
+
+  function boardVerdictEl(v) {
+    const full = t(`verdict.${v}`);
+    const label = v === "family" ? t("board.verdict.family") : full;
+    const badge = verdictBadge(v, label);
+    badge.title = full;
+    return badge;
+  }
+
+  function rowEl(cell) {
+    const m = viewModel(cell);
+    const strip = lineField({
+      mode: "strip", slots: 12, columns: stripColumns(m.recent),
+      ink: `--verdict-${m.v === "none" ? "unlisted" : m.v}`, pad: 2, seg: 4,
+    });
+    strip.title = stripTitle(m.recent);
+
+    const targetCol = h("div", { class: "brow-target" },
+      h("span", { class: `${m.isMember ? "brow-name" : "cell-model"} ellipsis`, text: m.title, title: m.title }),
+      cell.sub ? h("span", { class: "brow-sub cell-model ellipsis", text: cell.sub, title: cell.sub }) : null,
+      cell.tag ? h("span", { class: "chip off", text: cell.tag }) : null);
+
+    const verdictCol = h("div", { class: "brow-verdict" },
+      m.active ? statusBadge("running", t("run.status.running"))
+        : m.last ? boardVerdictEl(m.v)
+        : h("span", { class: "small faint", text: t("board.never") }));
+
+    const detectedCol = h("div", { class: "brow-detected" },
+      m.last
+        ? h("span", { class: `brow-top ellipsis${m.diff ? " is-diff" : ""}`, text: m.diff ? `→ ${m.topText}` : m.topText, title: m.last.top || m.topText })
+        : cell.note
+          ? h("span", { class: "small faint ellipsis", text: cell.note, title: cell.note })
+          : h("span", { class: "faint", text: "—" }));
+
+    const confCol = h("span", { class: `brow-conf mono${m.last ? "" : " faint"}`, text: m.probText });
+
+    const stripCol = h("div", { class: "brow-strip" }, strip);
+
+    const runsCol = h("div", { class: "brow-meta small faint" },
+      m.last ? h("span", { class: "nowrap", text: relTime(m.last.createdAt), title: fmtTime(m.last.createdAt, { seconds: true }) }) : null,
+      m.last && m.total ? h("span", { class: "mono nowrap" },
+        `· ${t("board.cellCounts", { n: m.total })}`,
+        m.badCount ? [h("span", { text: " · " }), h("span", { class: "brow-bad", text: t("board.cellBadShort", { k: m.badCount }) })] : null) : null);
+
+    const actsCol = h("div", { class: "brow-actions" },
+      iconAction(m.detectHref, "detect", t("board.detect")),
+      m.last ? iconAction(m.trendHref, "trend", t("board.trend")) : null,
+      m.lastRunHref ? iconAction(m.lastRunHref, "doc", t("board.lastRun")) : null);
+
+    return h("div", {
+      class: `board-row${cell.dim ? " dim" : ""}`,
+      dataset: { v: m.v, ...(m.last ? {} : { empty: "" }) },
+      "aria-label": m.title,
+    }, targetCol, verdictCol, detectedCol, confCol, stripCol, runsCol, actsCol);
+  }
+
+  function cardEl(cell) {
+    const m = viewModel(cell);
+    const el = h("article", {
+      class: `cell${cell.dim ? " dim" : ""}`,
+      dataset: { v: m.v, ...(m.last ? {} : { empty: "" }) },
+      "aria-label": m.title,
+    });
+    add(el, h("div", { class: "cell-top" },
+      h("span", { class: `${m.isMember ? "" : "cell-model "}ellipsis grow`, text: m.title, title: m.title }),
+      m.active ? statusBadge("running", t("run.status.running"))
+        : m.last ? boardVerdictEl(m.v)
+        : cell.note ? null : h("span", { class: "small faint", text: t("board.never") })));
+    if (cell.sub || cell.tag) {
+      add(el, h("div", { class: "cell-meta faint" },
+        h("span", { class: "cell-model ellipsis grow", text: cell.sub || "", title: cell.sub || "" }),
+        cell.tag ? h("span", { class: "chip off", text: cell.tag }) : null));
+    }
+    if (cell.note) add(el, h("p", { class: "small faint ellipsis", text: cell.note, title: cell.note }));
+
+    const strip = lineField({
+      mode: "strip", slots: 12, columns: stripColumns(m.recent),
+      ink: `--verdict-${m.v === "none" ? "unlisted" : m.v}`, pad: 2, seg: 4,
+    });
+    strip.title = stripTitle(m.recent);
+
+    if (m.last) {
+      add(el,
+        h("div", { class: "cell-meta" },
+          h("span", { class: `brow-top ellipsis grow${m.diff ? " is-diff" : ""}`, text: m.diff ? `→ ${m.topText}` : m.topText, title: m.last.top || m.topText }),
+          h("span", { class: "mono small", text: m.probText })),
+        strip,
+        h("div", { class: "cell-foot" },
+          h("span", { class: "small faint ellipsis grow", title: fmtTime(m.last.createdAt, { seconds: true }) },
+            relTime(m.last.createdAt),
+            m.total ? ` · ${t("board.cellCounts", { n: m.total })}` : "",
+            m.badCount ? [" · ", h("span", { class: "brow-bad mono", text: t("board.cellBadShort", { k: m.badCount }) })] : null),
+          h("span", { class: "cell-icon-acts" },
+            iconAction(m.detectHref, "detect", t("board.detect")),
+            iconAction(m.trendHref, "trend", t("board.trend")),
+            iconAction(m.lastRunHref, "doc", t("board.lastRun")))));
+    } else {
+      add(el, strip,
+        h("div", { class: "cell-foot" },
+          h("span", { class: "small faint grow", text: t("board.never") }),
+          h("span", { class: "cell-icon-acts" }, iconAction(m.detectHref, "detect", t("board.detect")))));
+    }
     return el;
   }
 
+  const currentActiveRunKey = () => [...state.runs.values()].filter(isActive).map((r) => r.id).sort().join(",");
+  activeRunKey = currentActiveRunKey();
   const queueReload = () => {
     clearTimeout(reloadTimer);
     reloadTimer = setTimeout(() => load(true), 1200);
   };
   offs.push(on("row", queueReload));
+  offs.push(on("run", () => {
+    const next = currentActiveRunKey();
+    if (next === activeRunKey) return;
+    activeRunKey = next;
+    render();
+  }));
   offs.push(on("providers", () => {
-    paintProviderFilter();
+    mountTargetPicker();
     render();
   }));
 
-  paintProviderFilter();
+  mountTargetPicker();
   render();
   load(false);
 
   return () => {
     clearTimeout(reloadTimer);
     for (const off of offs) off();
+    sweepLineFields();
   };
 }
