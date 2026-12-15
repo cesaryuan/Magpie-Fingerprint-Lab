@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { expandGroup, mergeModelIds, rebuildGroups, syncProviders } from "../lib/providers.mjs";
+import { board } from "../lib/stats.mjs";
 
 // 按真实 Magpie 文件格式准备配置和缓存，通过正常同步入口生成路由组。
 async function sync(t, providers, groups, catalogs, gateway = []) {
@@ -26,6 +27,28 @@ function groupTargets(state, id) {
   const group = state.groups.find((entry) => entry.id === id);
   return group ? expandGroup(state, group).targets.map((target) => target.group.ref) : [];
 }
+
+/** 模拟删除供应商后路由配置仍点名旧成员，清理历史前后看板都应忽略它。 */
+test("看板排除已删除供应商及空组，保留停用成员和现有供应商的历史模型", async (t) => {
+  const { state } = await sync(t, [
+    { id: "live", chat: "https://live.example/v1", key: "example-key", models: ["m"] },
+    { id: "paused", off: true },
+  ], [
+    { id: "mixed", members: ["gone/m", "live/m", "paused/m"] },
+    { id: "empty", members: ["gone/m"] },
+  ], {});
+  const old = { status: "done", verdict: "match", providerId: "live", model: "old" };
+  for (const rows of [[old, { ...old, providerId: "gone", model: "m" }], [old]]) {
+    const result = board(rows, state.providers, Date.now(), {
+      groups: state.groups, hiddenIds: state.hiddenProviders.map((p) => p.id),
+    });
+    assert.deepEqual(result.cells.map((cell) => cell.model).sort(), ["m", "old"]);
+    assert.deepEqual(result.groups.map((group) => group.id), ["mixed"]);
+    assert.deepEqual(result.groups[0].members.map((member) => member.ref), ["live/m", "paused/m"]);
+    assert.equal(result.groups[0].summary.unchecked, 2);
+    assert.equal(result.groups[0].summary.checked, 0);
+  }
+});
 
 test("仅最新供应商的旧款不会被通配规则加入 GPT-6.1 Sol 路由组", async (t) => {
   const latestRelays = Array.from({ length: 6 }, (_, index) => ({
