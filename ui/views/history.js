@@ -6,7 +6,7 @@ import { requestPrompts } from "../actions.js";
 import { state, on, setRun, isActive, providerById } from "../store.js";
 import { lineField, ticks, binCounts } from "../linefield.js";
 import {
-  VERDICTS, SEVERITY, fmtTime, fmtDuration, fmtPct, fmtDate, relTime, poolNumbers, apiShort, clientLabel, apiLabel,
+  VERDICTS, SEVERITY, fmtTime, fmtDuration, fmtPct, fmtDate, relTime, poolNumbers, apiShort, clientLabel, apiLabel, historyCost,
   configSummary, sampleStatus, isFailedSample, isLiveStatus, toMs, runKeyLabel, groupById, memberLabel, providerRef, providerRefText, protocolIssueOf,
 } from "../format.js";
 import {
@@ -18,17 +18,6 @@ import { resultPanel, rankingList, exportRuns, protocolNotice } from "../compone
 
 const PAGE = 100;
 const ui = { providerIds: [], models: [], groupIds: [], memberRefs: [], verdicts: [], origins: [], range: { kind: "all" }, trend: false, selected: new Set() };
-const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
-
-// 小额检测保留到百万分之一美元，缺少账本价格时用占位符并说明来源。
-function historyCost(cost) {
-  if (!Number.isFinite(cost?.usd)) return { text: "—", title: t("history.cost.unavailable") };
-  const text = cost.usd > 0 && cost.usd < 0.000001 ? "<$0.000001" : usd.format(cost.usd);
-  return {
-    text: cost.partial ? t("history.cost.partial", { amount: text }) : text,
-    title: t(cost.partial ? "history.cost.partialHint" : "history.cost.source"),
-  };
-}
 
 const navigate = (hash) => {
   location.hash = hash;

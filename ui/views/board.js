@@ -4,11 +4,14 @@ import { t, presetName } from "../i18n.js";
 import { api } from "../api.js";
 import { state, on, isActive, providerById, presetById, local } from "../store.js";
 import { lineField, sweepLineFields } from "../linefield.js";
-import { VERDICTS, SEVERITY, ABNORMAL, relTime, fmtPct, fmtTime, DEFAULT_CONFIG, routingLabel, memberLabel, memberUsable, memberWhyNot } from "../format.js";
+import { VERDICTS, SEVERITY, ABNORMAL, relTime, fmtPct, fmtTime, historyCost, DEFAULT_CONFIG, routingLabel, memberLabel, memberUsable, memberWhyNot } from "../format.js";
+import { dateRange, rangeBounds } from "../components/daterange.js";
 import { button, select, combobox, segmented, toast, dialog, field, skeleton, empty, errorState, verdictBadge, statusBadge, keyControl } from "../components/ui.js";
 import { adoptBatch } from "./detect.js";
 
 const ui = {
+  range: { kind: "7d" },
+  seenProviders: new Set(),
   verdict: "", // "" | "abnormal" | "checked" | "match" | "doubt" | "mismatch" | "other" | "never"
   scope: "all", // "all" | "groups" | "providers"
   target: "", // "" | "group:<id>" | "provider:<id>"
@@ -226,6 +229,7 @@ export function mount(root) {
   let error = null;
   let loading = true;
   let reloadTimer = 0;
+  let request = null;
   let visibleKeys = [];
   let targetCombo = null;
   let scopeSeg = null;
@@ -237,7 +241,14 @@ export function mount(root) {
   const body = h("div", { class: "stack gap-8" });
   const summary = h("div", {});
   const toolbar = h("div", { class: "board-toolbar filters" });
-  add(root, summary, toolbar, body);
+  /** 切换区间时清掉旧统计，避免旧数据暂时显示在新日期下。 */
+  function changeRange(next) {
+    ui.range = next;
+    data = null;
+    load(false);
+  }
+  add(root, h("div", { class: "range-row" }, dateRange({ value: ui.range, onChange: changeRange }),
+    h("span", { class: "small faint", text: t("board.rangeHint") })), summary, toolbar, body);
 
   const scopeSlot = h("span", { class: "board-scope-slot" });
   const targetSlot = h("span", { class: "board-target-slot" });
@@ -309,17 +320,6 @@ export function mount(root) {
     const groups = currentGroups();
     const hasGroups = groups.length > 0;
     const opts = [{ value: "", label: hasGroups ? t("board.allTargets") : t("filter.allProviders") }];
-    for (const group of groups) {
-      const stats = summarize(group.members || []);
-      const chips = [{ text: t("group.term") }];
-      if (stats.abnormal) chips.push({ text: String(stats.abnormal), cls: "bad" });
-      opts.push({
-        value: `group:${group.id}`,
-        label: group.name || group.id,
-        sub: t("board.checkedRatio", { checked: stats.checked, total: stats.total }),
-        chips,
-      });
-    }
     const cellsByProvider = new Map();
     for (const cell of allCells()) {
       if (!cellsByProvider.has(cell.providerId)) cellsByProvider.set(cell.providerId, []);
@@ -333,6 +333,17 @@ export function mount(root) {
       opts.push({
         value: `provider:${provider.id}`,
         label: presetName(provider.name),
+        sub: t("board.checkedRatio", { checked: stats.checked, total: stats.total }),
+        chips,
+      });
+    }
+    for (const group of groups) {
+      const stats = summarize(group.members || []);
+      const chips = [{ text: t("group.term") }];
+      if (stats.abnormal) chips.push({ text: String(stats.abnormal), cls: "bad" });
+      opts.push({
+        value: `group:${group.id}`,
+        label: group.name || group.id,
         sub: t("board.checkedRatio", { checked: stats.checked, total: stats.total }),
         chips,
       });
@@ -393,8 +404,8 @@ export function mount(root) {
       value: ui.scope,
       options: [
         { value: "all", label: t("board.scope.all") },
-        { value: "groups", label: `${t("board.scope.groups")} ${groupCount}` },
         { value: "providers", label: `${t("board.scope.providers")} ${providerCount}` },
+        { value: "groups", label: `${t("board.scope.groups")} ${groupCount}` },
       ],
       onChange: (next) => {
         ui.scope = next;
@@ -408,15 +419,22 @@ export function mount(root) {
   }
 
   async function load(quiet) {
+    // 快速切换时间段或后台刷新时，仅允许最后一次请求更新看板。
+    request?.abort();
+    request = new AbortController();
+    const { signal } = request;
     if (!quiet) {
       loading = !data;
       error = null;
       render();
     }
     try {
-      data = await api.board();
+      const result = await api.board(rangeBounds(ui.range), signal);
+      if (signal.aborted) return;
+      data = result;
       error = null;
     } catch (err) {
+      if (signal.aborted) return;
       if (!quiet || !data) error = err;
     }
     loading = false;
@@ -592,17 +610,23 @@ export function mount(root) {
 
     const routeKeys = routeBlocks.map(([group]) => `group:${group.id}`);
     const providerKeys = providerEntries.map(([providerId]) => `provider:${providerId}`);
-    visibleKeys = [...routeKeys, ...providerKeys];
+    // 仅首次出现时折叠，刷新和切换日期保留用户展开的供应商。
+    for (const key of providerKeys) {
+      if (ui.seenProviders.has(key)) continue;
+      ui.seenProviders.add(key);
+      ui.collapsed.add(key);
+    }
+    visibleKeys = [...providerKeys, ...routeKeys];
     syncToolbar();
 
     const routeBad = routeBlocks.reduce((acc, [, members]) => acc + members.filter((m) => m.last && ABNORMAL.has(m.last.verdict)).length, 0);
     const providerBad = providerEntries.reduce((acc, [, list]) => acc + list.filter((c) => c.last && ABNORMAL.has(c.last.verdict)).length, 0);
 
     fill(body,
+      providerEntries.length ? sectionHead(t("board.providers"), providerKeys, providerBad) : null,
+      providerEntries.map(([providerId, list]) => providerGroupEl(providerId, list)),
       routeBlocks.length ? sectionHead(t("group.term"), routeKeys, routeBad) : null,
-      routeBlocks.map(([group, members]) => routeGroupEl(group, members)),
-      providerEntries.length && (routeBlocks.length || groupList.length) ? sectionHead(t("board.providers"), providerKeys, providerBad) : null,
-      providerEntries.map(([providerId, list]) => providerGroupEl(providerId, list)));
+      routeBlocks.map(([group, members]) => routeGroupEl(group, members)));
     sweepLineFields();
   }
 
@@ -641,12 +665,13 @@ export function mount(root) {
       items.map((cell) => rowEl(cell)));
   }
 
-  function buildGroupSection({ key, label, chips, stats, open, buildContent, checkupBtn }) {
+  function buildGroupSection({ key, label, chips, metrics, stats, open, buildContent, checkupBtn }) {
     const content = h("div", { class: "board-group-body", hidden: !open }, open ? buildContent() : null);
     const toggleBtn = h("button", { type: "button", class: "group-toggle", "aria-expanded": open ? "true" : "false" },
       icon("right", 14),
       h("span", { class: "group-name ellipsis", text: label, title: label }),
       chips,
+      metrics,
       groupStatsEl(stats));
     toggleBtn.addEventListener("click", () => {
       const now = toggleBtn.getAttribute("aria-expanded") !== "true";
@@ -687,6 +712,16 @@ export function mount(root) {
     });
   }
 
+  /** 标题统计覆盖整个供应商，不随搜索或判定筛选改变。 */
+  function providerMetrics(providerId) {
+    const { bad = 0, total = 0, cost } = data?.providerStats?.[providerId] ?? {};
+    const rate = total ? fmtPct(bad / total) : "—";
+    return h("span", { class: "provider-metrics" },
+      h("span", { title: t("board.badRateHint", { bad, total }) }, t("board.badRate"),
+        h("b", { class: "mono", text: rate, dataset: bad ? { v: "mismatch" } : {} })),
+      h("span", {}, t("board.spend"), h("b", { class: "mono", ...historyCost(cost) })));
+  }
+
   function providerGroupEl(providerId, cells) {
     const key = `provider:${providerId}`;
     const provider = providerById(providerId);
@@ -701,6 +736,7 @@ export function mount(root) {
     return buildGroupSection({
       key,
       label: name,
+      metrics: providerMetrics(providerId),
       chips,
       stats,
       open,
@@ -853,7 +889,7 @@ export function mount(root) {
   }));
   offs.push(on("providers", () => {
     mountTargetPicker();
-    render();
+    queueReload();
   }));
 
   mountTargetPicker();
@@ -861,6 +897,7 @@ export function mount(root) {
   load(false);
 
   return () => {
+    request?.abort();
     clearTimeout(reloadTimer);
     for (const off of offs) off();
     sweepLineFields();

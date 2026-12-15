@@ -70,6 +70,36 @@ test("清理已删除供应商时拒绝过期预览，只删除仍然失去归�
   assert.equal((await (await fetch(url, { headers })).json()).count, 0);
 });
 
+/** 验证时间边界、最新判定、跨组去重和部分计价在看板接口中一致。 */
+test("看板按时段汇总供应商检测和金额，路由组只显示时段内结果", async (t) => {
+  const root = tempDir(t);
+  const service = await startService({ configDir: root, dataDir: join(root, "data"), port: 0, startDelayMs: 60000 });
+  t.after(() => service.close());
+  const { store } = service;
+  store.state.providers = [{ id: "p", models: [{ id: "m" }] }];
+  store.state.groups = ["a", "b"].map((id) => ({ id, members: [{ providerId: "p", model: "m" }] }));
+  for (const [createdAt, verdict, usd] of [
+    [99, "match", 8], [100, "family", 0], [110, "mismatch", 1], [120, "match", null],
+    [130, null, 0.25], [140, "weak", 10],
+  ]) {
+    store.saveRun({
+      id: `r${createdAt}`, createdAt, status: verdict ? "done" : "cancelled", target: { providerId: "p", model: "m" },
+      rounds: [], verdict: { verdict }, gatewayCosts: usd === null ? {} : { sample: { usd, complete: true } },
+    });
+  }
+  const headers = { [KEY_HEADER]: service.key };
+  const result = await fetch(service.url + "api/board?from=100&to=140", { headers });
+  const { cells, groups, providerStats } = await result.json();
+  assert.deepEqual(providerStats.p, { total: 3, bad: 2, cost: { usd: 1.25, partial: true } });
+  assert.deepEqual(cells[0].recent, ["family", "mismatch", "match"]);
+  assert.equal(cells[0].last.createdAt, 120);
+  assert.deepEqual(groups.map((group) => group.members[0].recent), [cells[0].recent, cells[0].recent]);
+  const empty = await (await fetch(service.url + "api/board?from=141", { headers })).json();
+  assert.equal(empty.cells[0].last, null);
+  assert.equal(empty.groups[0].summary.unchecked, 1);
+  assert.deepEqual(empty.providerStats, {});
+});
+
 test("同毫秒记录可以逐页选全，预览和保存可导出超过 500 条", async (t) => {
   const root = tempDir(t);
   const service = await startService({ configDir: root, dataDir: join(root, "data"), port: 0, startDelayMs: 60000 });

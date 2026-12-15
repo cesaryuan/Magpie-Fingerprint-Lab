@@ -555,13 +555,24 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
 .group-toggle[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .group > .panel-body { padding: 2px 14px 14px 34px; }
 
-.board-group { overflow: hidden; }
+.board-group { overflow: hidden; container-type: inline-size; }
 .board-group[data-health="mismatch"] { border-left: 2px solid var(--verdict-mismatch); }
 .board-group[data-health="abnormal"] { border-left: 2px solid var(--verdict-weak); }
 .board-group .group-head { min-height: 36px; padding: 3px 6px 3px 4px; gap: 6px; }
 .board-group .group-toggle { height: 28px; padding: 0 6px; gap: 7px; }
 .group-name { font-size: 13px; font-weight: 600; color: var(--text-1); }
 .group-stats { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; flex: none; }
+.provider-metrics { display: inline-flex; align-items: center; gap: 14px; margin-left: auto; flex: none; color: var(--text-2); font-size: 12px; font-weight: 400; }
+.provider-metrics > span { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.provider-metrics b { color: var(--v, var(--text-1)); font-weight: 600; }
+.provider-metrics + .group-stats { margin-left: 8px; padding-left: 14px; border-left: 1px solid var(--border); }
+/* 侧栏或窄窗口压缩看板时，让指标换行，保留供应商名称。 */
+@container (max-width: 860px) {
+  .board-group .group-toggle:has(.provider-metrics) { flex-wrap: wrap; height: auto; min-height: 28px; padding-block: 5px; }
+  .provider-metrics { order: 1; flex: 1 0 100%; padding-left: 21px; flex-wrap: wrap; row-gap: 3px; }
+  .provider-metrics + .group-stats { margin-left: auto; padding-left: 0; border: 0; }
+  .group-toggle:has(.provider-metrics) .group-name { flex: 1; min-width: 100px; }
+}
 .gstats-pills { display: inline-flex; align-items: center; gap: 8px; font-size: 11px; }
 .gstat { display: inline-flex; align-items: center; gap: 3px; color: var(--v, var(--text-3)); font-weight: 500; }
 .gstat .icon { color: currentColor; transform: none !important; }

@@ -68,6 +68,8 @@ The result shows the verdict, the measured top candidate, the confidence and the
 
 ### Board
 
+The board defaults to the last 7 days. Choose today, the last 24 hours, the last 30 days, all history, or a custom period. The summary counts the latest verdict per target in that period. Providers appear above routing groups and start collapsed. Each provider’s mismatch rate counts mismatches and different revisions as a share of all completed runs in the period. Run cost totals the USD amounts available in the Magpie ledger. Missing prices are marked “partial” or “—” when no prices are available.
+
 A provider × model grid where each cell shows the model's last 12 verdicts: line weight shows severity, color shows the latest verdict. You can tell at a glance which model is off, and whether it's a one-off or ongoing. Routing groups get one cell per member. Show only problems, or run a one-click "Checkup" of every model of a provider or routing group.
 
 <img src="docs/images/en/board.png" width="900" alt="Board: claude-opus-5.5 and gpt-6.2-sol on 星河中转 have kept mismatching lately">

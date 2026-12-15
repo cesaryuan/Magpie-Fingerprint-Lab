@@ -122,7 +122,8 @@ export const api = {
   // 由本地服务写到导出目录，返回 { path, dir }。
   saveExport: (ids) => post("export/save", { ids }),
 
-  board: () => get("board"),
+  // 看板和供应商汇总共用同一时间段。
+  board: (query, signal) => get("board", query, signal),
   checkup: (body) => post("checkup", body),
   trends: (query) => get("trends", query),
 

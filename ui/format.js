@@ -2,6 +2,18 @@
 import { t, getLang, hasKey } from "./i18n.js";
 import { state } from "./store.js";
 
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
+
+// 小额检测保留到百万分之一美元，缺少账本价格时用占位符并说明来源。
+export function historyCost(cost) {
+  if (!Number.isFinite(cost?.usd)) return { text: "—", title: t("history.cost.unavailable") };
+  const text = cost.usd > 0 && cost.usd < 0.000001 ? "<$0.000001" : usd.format(cost.usd);
+  return {
+    text: cost.partial ? t("history.cost.partial", { amount: text }) : text,
+    title: t(cost.partial ? "history.cost.partialHint" : "history.cost.source"),
+  };
+}
+
 export const VERDICTS = ["match", "weak", "family", "mismatch", "unlisted", "failed"];
 // 线宽档位 = 严重程度（看板色块、趋势线都用它）。
 export const SEVERITY = { match: 1, weak: 2, family: 3, mismatch: 4, unlisted: 1, failed: 2 };
