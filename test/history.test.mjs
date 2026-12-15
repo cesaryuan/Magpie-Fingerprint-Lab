@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { KEY_HEADER, startService } from "../lib/server.mjs";
-import { filterRows } from "../lib/stats.mjs";
+import { filterRows, historyStats } from "../lib/stats.mjs";
 import { openStore } from "../lib/store.mjs";
 
 /** 为每次历史恢复或导出测试分配独立目录。 */
@@ -180,6 +180,113 @@ test("记录列表接口与筛选函数支持各字段多选及兼容单值查�
     assert.equal(single.status, 200);
     const singleData = await single.json();
     assert.deepEqual(singleData.rows.map((r) => r.id), ["r4"]);
+  } finally {
+    await service.close();
+  }
+});
+
+test("记录统计纯函数正确汇总 KPI、时间分桶、维度拆分、单目标时间线和跨时段热力图", () => {
+  const now = new Date(2026, 11, 15, 15, 0, 0).getTime();
+  const hour = 3600_000;
+  const day = 86400_000;
+  const rows = [
+    {
+      id: "r1", createdAt: now - 10 * day, status: "done", origin: "schedule",
+      providerId: "p1", providerName: "Alpha", model: "m1", rounds: 1, validSamples: 3,
+      verdict: "mismatch", top: "m2", topName: "M2", probability: 0.8, elapsedMs: 12000,
+      cost: { usd: 0.01, partial: false }, groupId: "g1", groupName: "G1", memberRef: "p1/m1",
+    },
+    {
+      id: "r2", createdAt: now - 2 * hour, status: "done", origin: "manual",
+      providerId: "p1", providerName: "Alpha", model: "m1", rounds: 1, validSamples: 3,
+      verdict: "family", top: "m2", topName: "M2", probability: 0.7, elapsedMs: 10000,
+      cost: { usd: 0.02, partial: false }, groupId: "g1", groupName: "G1", memberRef: "p1/m1",
+    },
+    {
+      id: "r3", createdAt: now - 1 * hour, status: "done", origin: "checkup",
+      providerId: "p2", providerName: "Beta", model: "m2", rounds: 2, validSamples: 5,
+      verdict: "match", top: "m2", topName: "M2", probability: 0.9, elapsedMs: 8000,
+      cost: null,
+    },
+    {
+      id: "r4", createdAt: now - 30 * 60_000, status: "queued", origin: "manual",
+      providerId: "p2", providerName: "Beta", model: "m2", rounds: 1, validSamples: 0,
+      verdict: null,
+    },
+  ];
+
+  // 全量汇总
+  const all = historyStats(rows, { now });
+  assert.equal(all.summary.total, 4);
+  assert.equal(all.summary.finished, 3);
+  assert.equal(all.summary.bad, 2);
+  assert.equal(all.summary.abnormal, 2);
+  assert.equal(all.summary.targets, 2);
+  assert.equal(all.summary.providers, 2);
+  assert.equal(all.summary.badTargets, 1);
+  assert.equal(all.summary.validSamples, 11);
+  assert.equal(all.summary.expectedSamples, 12);
+  assert.equal(all.summary.cost.partial, true);
+  assert.ok(Math.abs(all.summary.cost.usd - 0.03) < 1e-9);
+  assert.ok(Math.abs(all.summary.cost.avgUsd - 0.015) < 1e-9);
+  assert.equal(all.summary.lastBadAt, now - 2 * hour);
+  assert.deepEqual(all.tabs, { total: 4, abnormal: 2, match: 1 });
+  assert.equal(all.timeline.length, 0);
+  assert.equal(all.breakdowns.targets[0].providerId, "p1");
+  assert.deepEqual(all.breakdowns.targets[0].recent, ["mismatch", "family"]);
+  assert.equal(all.breakdowns.targets[0].topModel.id, "m2");
+  assert.equal(all.breakdowns.targets[0].topModel.count, 2);
+  assert.equal(all.breakdowns.providers.find((p) => p.providerId === "p1").badModelsCount, 1);
+  assert.equal(all.breakdowns.groups.length, 1);
+  assert.equal(all.hours.reduce((s, h) => s + h.total, 0), 3);
+  assert.equal(all.series.buckets.reduce((s, b) => s + b.total, 0), 4);
+
+  // 限定 24h 且只看异常：tabs 仍反映当前时段全量计数，热力图不受 24h 截断（仍含 10 天前 r1）
+  const recentBad = historyStats(rows, {
+    from: now - day,
+    to: now,
+    verdict: ["mismatch", "family", "weak", "failed"],
+    now,
+  });
+  assert.equal(recentBad.series.granularity, "hour");
+  assert.deepEqual(recentBad.tabs, { total: 3, abnormal: 1, match: 1 });
+  assert.equal(recentBad.summary.total, 1);
+  assert.equal(recentBad.summary.bad, 1);
+  assert.equal(recentBad.timeline.length, 1);
+  assert.equal(Object.keys(recentBad.heatmap.days).length, 2);
+});
+
+test("记录统计 HTTP 接口 /api/runs/stats 支持筛选参数并与 /api/runs/:id 互不冲突", async (t) => {
+  const root = tempDir(t);
+  const service = await startService({ configDir: root, dataDir: join(root, "data"), port: 0, startDelayMs: 60000 });
+  try {
+    const headers = { [KEY_HEADER]: service.key };
+    const now = Date.now();
+    service.store.saveRun({
+      id: "s1", createdAt: now - 3600_000, status: "done", origin: "manual",
+      target: { providerId: "p1", providerName: "P1", model: "m1" },
+      verdict: { verdict: "mismatch", probability: 0.82, top: { model: "fake-m", display_name: "Fake M" } },
+      rounds: [], gatewayCosts: { a: { usd: 0.005, complete: true } },
+    });
+    service.store.saveRun({
+      id: "s2", createdAt: now - 1800_000, status: "done", origin: "schedule",
+      target: { providerId: "p1", providerName: "P1", model: "m1" },
+      verdict: { verdict: "match", probability: 0.91, top: { model: "m1", display_name: "M1" } },
+      rounds: [], gatewayCosts: { a: { usd: 0.004, complete: true } },
+    });
+
+    const res = await fetch(`${service.url}api/runs/stats?providerId=p1&model=m1`, { headers });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.summary.total, 2);
+    assert.equal(data.summary.bad, 1);
+    assert.equal(data.timeline.length, 2);
+    assert.equal(data.breakdowns.targets.length, 1);
+
+    // 确认单条记录详情接口仍然正常
+    const detail = await fetch(`${service.url}api/runs/s1`, { headers });
+    assert.equal(detail.status, 200);
+    assert.equal((await detail.json()).id, "s1");
   } finally {
     await service.close();
   }

@@ -109,6 +109,7 @@ export const api = {
 
   startRuns: (body) => post("runs", body),
   listRuns: (query, signal) => get("runs", query, signal),
+  runStats: (query, signal) => get("runs/stats", query, signal),
   getRun: (id) => get(`runs/${enc(id)}`),
   cancelRun: (id) => post(`runs/${enc(id)}/cancel`),
   resumeRun: (id) => post(`runs/${enc(id)}/resume`),
