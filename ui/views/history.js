@@ -10,7 +10,7 @@ import {
   configSummary, sampleStatus, isFailedSample, isLiveStatus, toMs, runKeyLabel, groupById, memberLabel, providerRef, providerRefText, protocolIssueOf,
 } from "../format.js";
 import {
-  button, select, multiSelect, segmented, tabs, toast, confirmDialog, skeleton, empty, errorState, verdictBadge, statusBadge,
+  button, select, multiSelect, segmented, tabs, toast, confirmDialog, skeleton, empty, errorState, verdictBadge, statusBadge, helpLabel,
 } from "../components/ui.js";
 import { dateRange, rangeBounds, rangeIsAll } from "../components/daterange.js";
 import { sampleCard } from "../components/sample.js";
@@ -585,11 +585,11 @@ function listView(root, route) {
       type: "button",
       class: "hstats-kpi-card is-btn",
       "aria-pressed": kpiBadActive ? "true" : "false",
-      title: t("history.stats.clickAbnormal"),
+      dataset: { help: t("history.tip.kpiMatch") },
       onClick: () => setVerdicts(kpiBadActive ? [] : [...ABNORMAL_LIST]),
     },
     h("div", { class: "hstats-kpi-label" },
-      h("span", { text: t("history.stats.matchRate") }),
+      h("span", { class: "has-help", text: t("history.stats.matchRate") }),
       s.bad ? h("span", { class: "mono hstats-bad", text: t("history.stats.badN", { n: s.bad }) }) : null),
     h("div", { class: `hstats-kpi-val ${matchRateCls}` }, h("span", { text: fmtPct(s.matchRate) })),
     verdictBar(s.counts, "hstats-vbar"),
@@ -597,7 +597,7 @@ function listView(root, route) {
 
     fill(kpiSlot, h("div", { class: "hstats-kpi" },
       h("div", { class: "hstats-kpi-card" },
-        h("div", { class: "hstats-kpi-label" }, h("span", { text: t("history.stats.runs") })),
+        h("div", { class: "hstats-kpi-label" }, helpLabel(t("history.stats.runs"), t("history.tip.kpiRuns"))),
         h("div", { class: "hstats-kpi-val" }, h("span", { text: String(s.total) }), h("small", { class: "mono faint", text: t("history.stats.finishedN", { n: s.finished }) })),
         h("div", { class: "hstats-kpi-sub" },
           sampleRate !== null ? h("span", { text: t("history.stats.validRate", { pct: fmtPct(sampleRate) }) }) : null,
@@ -605,21 +605,21 @@ function listView(root, route) {
           originParts.length ? h("span", { text: originParts.join(" / ") }) : null)),
       matchCard,
       h("div", { class: "hstats-kpi-card" },
-        h("div", { class: "hstats-kpi-label" }, h("span", { text: t("history.stats.targets") })),
+        h("div", { class: "hstats-kpi-label" }, helpLabel(t("history.stats.targets"), t("history.tip.kpiTargets"))),
         h("div", { class: "hstats-kpi-val" }, h("span", { text: String(s.targets) }), h("small", { class: "mono faint", text: t("history.stats.providersN", { n: s.providers }) })),
         h("div", { class: "hstats-kpi-sub" },
           s.badTargets
             ? h("span", { class: "hstats-bad", text: t("history.stats.badTargets", { n: s.badTargets }) })
             : h("span", { class: "hstats-ok", text: t("history.stats.allHealthy") }))),
       h("div", { class: "hstats-kpi-card" },
-        h("div", { class: "hstats-kpi-label" }, h("span", { text: t("history.stats.cost") })),
+        h("div", { class: "hstats-kpi-label" }, helpLabel(t("history.stats.cost"), t("history.tip.kpiCost"))),
         h("div", { class: "hstats-kpi-val c-match", title: costInfo.title }, h("span", { text: costInfo.text })),
         h("div", { class: "hstats-kpi-sub" },
           s.cost?.avgUsd !== null && s.cost?.avgUsd !== undefined
             ? h("span", { class: "mono", text: t("history.stats.avgCost", { amount: shortUsd(s.cost.avgUsd) }) })
             : h("span", { class: "faint", text: t("history.stats.costNone") }))),
       h("div", { class: "hstats-kpi-card" },
-        h("div", { class: "hstats-kpi-label" }, h("span", { text: t("history.stats.confDur") })),
+        h("div", { class: "hstats-kpi-label" }, helpLabel(t("history.stats.confDur"), t("history.tip.kpiConfDur"))),
         h("div", { class: "hstats-kpi-val" }, h("span", { text: fmtPct(s.avgProbability) }), h("small", { class: "mono faint", text: fmtDuration(s.avgElapsedMs) })),
         h("div", { class: "hstats-kpi-sub" },
           s.lastBadAt
@@ -641,12 +641,12 @@ function listView(root, route) {
   function buildHeroPanel(data) {
     const hasTimeline = Array.isArray(data.timeline) && data.timeline.length > 0;
     const metricOpts = [
-      { value: "verdict", label: t("history.metric.verdict") },
-      { value: "badRate", label: t("history.metric.badRate") },
-      { value: "cost", label: t("history.metric.cost") },
-      { value: "duration", label: t("history.metric.duration") },
+      { value: "verdict", label: t("history.metric.verdict"), help: t("history.tip.metricVerdict") },
+      { value: "badRate", label: t("history.metric.badRate"), help: t("history.tip.metricBadRate") },
+      { value: "cost", label: t("history.metric.cost"), help: t("history.tip.metricCost") },
+      { value: "duration", label: t("history.metric.duration"), help: t("history.tip.metricDur") },
     ];
-    if (hasTimeline) metricOpts.push({ value: "timeline", label: t("trend.timeline") });
+    if (hasTimeline) metricOpts.push({ value: "timeline", label: t("trend.timeline"), help: t("history.tip.metricTimeline") });
     const currentMetric = metricOpts.some((o) => o.value === ui.metric) ? ui.metric : "verdict";
 
     const hasGroups = (state.groups.length > 0) || (data.breakdowns?.groups?.length > 0);
@@ -712,7 +712,7 @@ function listView(root, route) {
           timeline,
           h("div", { class: "axis" },
             h("span", { text: fmtDate(points[0].t) }),
-            h("span", { text: "0.75 ▸" }),
+            helpLabel("0.75 ▸", t("history.tip.threshold")),
             h("span", { text: fmtDate(points[points.length - 1].t) }))),
         readout,
         h("div", { class: "legend hstats-legend" },
@@ -869,9 +869,17 @@ function listView(root, route) {
         return h("span", { class: "hstats-bk-val mono", text: fmtDuration(it.avgElapsedMs) });
       }
       if (it.bad > 0) {
-        return h("span", { class: "hstats-bk-val mono hstats-bad", text: `${fmtPct(it.badRate)} ${t("history.stats.badShort")}` });
+        return h("span", {
+          class: "hstats-bk-val mono hstats-bad has-help",
+          text: `${fmtPct(it.badRate)} ${t("history.stats.badShort")}`,
+          dataset: { help: t("history.tip.bkBadRate", { bad: it.bad, finished: it.finished }) },
+        });
       }
-      return h("span", { class: "hstats-bk-val mono hstats-ok", text: it.finished ? fmtPct(it.matchRate) : "—" });
+      return h("span", {
+        class: `hstats-bk-val mono hstats-ok${it.finished ? " has-help" : ""}`,
+        text: it.finished ? fmtPct(it.matchRate) : "—",
+        dataset: it.finished ? { help: t("history.tip.bkMatchRate", { match: it.counts?.match || 0, finished: it.finished }) } : null,
+      });
     };
 
     const items = sorted.map((it) => {
@@ -925,6 +933,7 @@ function listView(root, route) {
     const onlyBadBtn = button(t("board.onlyAbnormal"), {
       sm: true,
       variant: ui.rankOnlyBad ? "primary" : "",
+      help: t("history.tip.rankOnlyBad"),
       onClick: () => {
         ui.rankOnlyBad = !ui.rankOnlyBad;
         paintCharts();
@@ -954,14 +963,14 @@ function listView(root, route) {
         },
       }));
 
-    const sortTh = (key, label, num = true) => {
+    const sortTh = (key, label, num = true, tip = "") => {
       const active = ui.rankSort === key;
       const arrow = active ? (ui.rankSortDir === "desc" ? " ↓" : " ↑") : "";
       return h("th", { class: `${num ? "num " : ""}hstats-sort-th${active ? " is-active" : ""}` },
         h("button", {
           type: "button",
           class: "hstats-sort-btn",
-          text: `${label}${arrow}`,
+          dataset: tip ? { help: tip } : null,
           onClick: () => {
             if (ui.rankSort === key) ui.rankSortDir = ui.rankSortDir === "desc" ? "asc" : "desc";
             else {
@@ -971,7 +980,7 @@ function listView(root, route) {
             paintCharts();
             sweepLineFields();
           },
-        }));
+        }, h("span", { class: tip ? "has-help" : null, text: label }), arrow || null));
     };
 
     const isProviderMode = ui.rankDim === "provider";
@@ -996,7 +1005,7 @@ function listView(root, route) {
       const targetCell = isProviderMode
         ? h("td", {},
           h("span", { class: "hstats-rank-prov", text: it.providerName || it.providerId || "—" }),
-          h("span", { class: "chip", style: "margin-left:6px", text: t("history.rank.modelsN", { n: it.modelsCount || 0 }) }))
+          h("span", { class: "chip", style: "margin-left:6px", dataset: { help: t("history.tip.rankModels") }, text: t("history.rank.modelsN", { n: it.modelsCount || 0 }) }))
         : h("td", {},
           h("span", { class: "hstats-rank-prov", text: it.providerName || it.providerId || "—" }),
           h("span", { class: "faint", text: " · " }),
@@ -1051,13 +1060,16 @@ function listView(root, route) {
         h("table", { class: "tbl hstats-rank-tbl" },
           h("thead", {}, h("tr", {},
             h("th", { text: t(isProviderMode ? "col.provider" : "board.col.target") }),
-            h("th", { text: t("board.col.recent") }),
-            h("th", { text: t(isProviderMode ? "history.rank.abnormalModels" : "history.rank.topModel") }),
-            sortTh("total", t("history.rank.badTotal")),
-            sortTh("badRate", t("board.badRate")),
-            sortTh("conf", t("history.rank.avgConf")),
-            sortTh("dur", t("history.rank.avgDur")),
-            sortTh("cost", t("col.cost")),
+            h("th", {}, helpLabel(t("board.col.recent"), t("history.tip.rankRecent"))),
+            h("th", {}, helpLabel(
+              t(isProviderMode ? "history.rank.abnormalModels" : "history.rank.topModel"),
+              t(isProviderMode ? "history.tip.rankAbnormalModels" : "history.tip.rankTopModel"),
+            )),
+            sortTh("total", t("history.rank.badTotal"), true, t("history.tip.rankBadTotal")),
+            sortTh("badRate", t("board.badRate"), true, t("history.tip.rankBadRate")),
+            sortTh("conf", t("history.rank.avgConf"), true, t("history.tip.rankAvgConf")),
+            sortTh("dur", t("history.rank.avgDur"), true, t("history.tip.rankAvgDur")),
+            sortTh("cost", t("col.cost"), true, t("history.tip.rankCost")),
             h("th", { class: "tight" }))),
           h("tbody", {}, bodyRows)))
       : h("div", { class: "hstats-rank-empty small faint", text: t("board.noAbnormal") });
@@ -1101,9 +1113,9 @@ function listView(root, route) {
         label: t("history.heat.title"),
         value: ui.heatMetric,
         options: [
-          { value: "bad", label: t("history.heat.bad") },
-          { value: "total", label: t("history.heat.total") },
-          { value: "cost", label: t("history.metric.cost") },
+          { value: "bad", label: t("history.heat.bad"), help: t("history.tip.heatBad") },
+          { value: "total", label: t("history.heat.total"), help: t("history.tip.heatTotal") },
+          { value: "cost", label: t("history.metric.cost"), help: t("history.tip.heatCost") },
         ],
         onChange: (next) => {
           ui.heatMetric = next;
@@ -1212,7 +1224,7 @@ function listView(root, route) {
 
     const hoursCol = h("div", { class: "hstats-hours-col" },
       h("div", { class: "hstats-hours-head" },
-        h("span", { class: "label", text: t("trend.hours") }),
+        helpLabel(t("trend.hours"), t("history.tip.hours"), "label"),
         peakHour >= 0
           ? h("span", { class: "mono small hstats-bad", text: t("history.heat.peak", { h: pad2(peakHour), pct: fmtPct(peakRate, 0) }) })
           : h("span", { class: "small faint", text: t("history.stats.noAbnormal") })),
@@ -1234,10 +1246,10 @@ function listView(root, route) {
     }
     const tb = statsData.tabs || { total: 0, abnormal: 0, match: 0 };
     const active = activeQuickTab();
-    const tabBtn = (kind, label, count, share, cls = "") => h("button", {
+    const tabBtn = (kind, label, count, share, tip, cls = "") => h("button", {
       type: "button",
       class: `hstats-qtab${cls ? ` ${cls}` : ""}`,
-      dataset: { kind },
+      dataset: { kind, ...(tip ? { help: tip } : {}) },
       "aria-pressed": active === kind ? "true" : "false",
       onClick: () => {
         if (kind === "all") setVerdicts([]);
@@ -1246,14 +1258,14 @@ function listView(root, route) {
       },
     },
     h("div", { class: "hstats-qtab-left" },
-      h("span", { class: "small muted", text: label }),
+      h("span", { class: `small muted${tip ? " has-help" : ""}`, text: label }),
       h("span", { class: "hstats-qtab-n", text: String(count) })),
     share !== null ? h("span", { class: "small mono faint", text: fmtPct(share) }) : null);
 
     fill(quickTabsSlot, h("div", { class: "hstats-qtabs", role: "group", "aria-label": t("col.verdict") },
-      tabBtn("all", t("history.tab.all"), tb.total, tb.total ? 1 : null),
-      tabBtn("abnormal", t("history.tab.abnormal"), tb.abnormal, tb.total ? tb.abnormal / tb.total : null, "is-bad"),
-      tabBtn("match", t("history.tab.match"), tb.match, tb.total ? tb.match / tb.total : null, "is-match")));
+      tabBtn("all", t("history.tab.all"), tb.total, tb.total ? 1 : null, t("history.tip.tabAll")),
+      tabBtn("abnormal", t("history.tab.abnormal"), tb.abnormal, tb.total ? tb.abnormal / tb.total : null, t("history.tip.tabAbnormal"), "is-bad"),
+      tabBtn("match", t("history.tab.match"), tb.match, tb.total ? tb.match / tb.total : null, t("history.tip.tabMatch"), "is-match")));
   }
 
   function paintSelection() {
@@ -1317,9 +1329,14 @@ function listView(root, route) {
           h("thead", {}, h("tr", {},
             h("th", { class: "tight" }, h("span", { class: "check-hit" }, allBox)),
             h("th", { text: t("col.time") }), h("th", { text: t("col.provider") }), h("th", { text: t("col.model") }),
-            h("th", { text: t("col.apiClient") }), h("th", { text: t("col.verdict") }), h("th", { text: t("col.top") }),
-            h("th", { text: t("col.confidence") }), h("th", { class: "num", text: t("col.validSamples") }), h("th", { class: "num", text: t("col.duration") }),
-            h("th", { class: "num", text: t("col.cost"), title: t("history.cost.source") }), h("th", { text: t("col.origin") }))),
+            h("th", { text: t("col.apiClient") }),
+            h("th", {}, helpLabel(t("col.verdict"), t("col.tip.verdict"))),
+            h("th", {}, helpLabel(t("col.top"), t("col.tip.top"))),
+            h("th", {}, helpLabel(t("col.confidence"), t("col.tip.confidence"))),
+            h("th", { class: "num" }, helpLabel(t("col.validSamples"), t("col.tip.validSamples"))),
+            h("th", { class: "num", text: t("col.duration") }),
+            h("th", { class: "num" }, helpLabel(t("col.cost"), t("history.cost.source"))),
+            h("th", { text: t("col.origin") }))),
           body))));
   }
 

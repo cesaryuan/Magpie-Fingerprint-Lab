@@ -6,7 +6,7 @@ import { state, on, isActive, providerById, presetById, local } from "../store.j
 import { lineField, sweepLineFields } from "../linefield.js";
 import { VERDICTS, SEVERITY, ABNORMAL, relTime, fmtPct, fmtTime, historyCost, DEFAULT_CONFIG, routingLabel, memberLabel, memberUsable, memberWhyNot } from "../format.js";
 import { dateRange, rangeBounds } from "../components/daterange.js";
-import { button, select, combobox, segmented, toast, dialog, field, skeleton, empty, errorState, verdictBadge, statusBadge, keyControl } from "../components/ui.js";
+import { button, select, combobox, segmented, toast, dialog, field, skeleton, empty, errorState, verdictBadge, statusBadge, keyControl, helpLabel } from "../components/ui.js";
 import { adoptBatch } from "./detect.js";
 
 const ui = {
@@ -260,7 +260,7 @@ export function mount(root) {
     render();
   });
 
-  const abnormalBtn = button(t("board.onlyAbnormal"), { sm: true, onClick: () => {
+  const abnormalBtn = button(t("board.onlyAbnormal"), { sm: true, help: t("board.tip.onlyAbnormal"), onClick: () => {
     ui.verdict = ui.verdict === "abnormal" ? "" : "abnormal";
     ui.filterCollapsed.clear();
     syncToolbar();
@@ -442,12 +442,12 @@ export function mount(root) {
     render();
   }
 
-  function statBtn(label, n, v, filterKey, sub) {
+  function statBtn(label, n, v, filterKey, tip, sub) {
     const active = ui.verdict === filterKey;
     const btn = h("button", {
       type: "button",
       class: "bsum-item",
-      dataset: v ? { v } : {},
+      dataset: { ...(v ? { v } : {}), ...(tip ? { help: tip } : {}) },
       "aria-pressed": active ? "true" : "false",
       onClick: () => {
         ui.verdict = ui.verdict === filterKey ? "" : filterKey;
@@ -456,7 +456,7 @@ export function mount(root) {
       },
     },
     h("span", { class: "bsum-n" }, h("b", { text: String(n) }), sub ? h("small", { class: "mono faint", text: sub }) : null),
-    h("span", { class: "bsum-label" }, v && v !== "none" ? icon(`v-${v}`, 12) : null, h("span", { text: label })));
+    h("span", { class: "bsum-label" }, v && v !== "none" ? icon(`v-${v}`, 12) : null, h("span", { class: tip ? "has-help" : null, text: label })));
     return btn;
   }
 
@@ -464,12 +464,12 @@ export function mount(root) {
     const s = summarize(items);
     fill(summary, h("div", { class: "board-summary" },
       h("div", { class: "bsum-row" },
-        statBtn(t("board.sum.checked"), s.checked, "", "checked", s.total ? `/${s.total}` : ""),
-        statBtn(t("board.sum.match"), s.match, "match", "match"),
-        statBtn(t("board.sum.doubt"), s.doubt, "weak", "doubt"),
-        statBtn(t("board.sum.mismatch"), s.mismatch, "mismatch", "mismatch"),
-        s.other || ui.verdict === "other" ? statBtn(t("board.sum.other"), s.other, "unlisted", "other") : null,
-        statBtn(t("board.sum.never"), s.never, "none", "never")),
+        statBtn(t("board.sum.checked"), s.checked, "", "checked", t("board.tip.sumChecked"), s.total ? `/${s.total}` : ""),
+        statBtn(t("board.sum.match"), s.match, "match", "match", t("board.tip.sumMatch")),
+        statBtn(t("board.sum.doubt"), s.doubt, "weak", "doubt", t("board.tip.sumDoubt")),
+        statBtn(t("board.sum.mismatch"), s.mismatch, "mismatch", "mismatch", t("board.tip.sumMismatch")),
+        s.other || ui.verdict === "other" ? statBtn(t("board.sum.other"), s.other, "unlisted", "other", t("board.tip.sumOther")) : null,
+        statBtn(t("board.sum.never"), s.never, "none", "never", t("board.tip.sumNever"))),
       s.total ? healthBar(s, "bsum-bar") : null));
   }
 
@@ -656,11 +656,11 @@ export function mount(root) {
     return h("div", { class: "board-rows" },
       h("div", { class: "board-cols", "aria-hidden": "true" },
         h("span", { text: t(isMember ? "board.col.member" : "board.col.target") }),
-        h("span", { text: t("board.col.verdict") }),
-        h("span", { text: t("board.col.detected") }),
-        h("span", { class: "right-txt", text: t("board.col.conf") }),
-        h("span", { text: t("board.col.recent") }),
-        h("span", { class: "right-txt", text: t("board.col.runs") }),
+        helpLabel(t("board.col.verdict"), t("board.tip.colVerdict")),
+        helpLabel(t("board.col.detected"), t("board.tip.colDetected")),
+        h("span", { class: "right-txt" }, helpLabel(t("board.col.conf"), t("board.tip.colConf"))),
+        helpLabel(t("board.col.recent"), t("board.tip.colRecent")),
+        h("span", { class: "right-txt" }, helpLabel(t("board.col.runs"), t("board.tip.colRuns"))),
         h("span", {})),
       items.map((cell) => rowEl(cell)));
   }
@@ -716,10 +716,14 @@ export function mount(root) {
   function providerMetrics(providerId) {
     const { bad = 0, total = 0, cost } = data?.providerStats?.[providerId] ?? {};
     const rate = total ? fmtPct(bad / total) : "—";
+    const costInfo = historyCost(cost);
     return h("span", { class: "provider-metrics" },
-      h("span", { title: t("board.badRateHint", { bad, total }) }, t("board.badRate"),
+      h("span", { dataset: { help: t("board.badRateHint", { bad, total }) } },
+        h("span", { class: "has-help", text: t("board.badRate") }),
         h("b", { class: "mono", text: rate, dataset: bad ? { v: "mismatch" } : {} })),
-      h("span", {}, t("board.spend"), h("b", { class: "mono", ...historyCost(cost) })));
+      h("span", { dataset: { help: costInfo.title ? `${t("board.tip.spend")}\n${costInfo.title}` : t("board.tip.spend") } },
+        h("span", { class: "has-help", text: t("board.spend") }),
+        h("b", { class: "mono", text: costInfo.text })));
   }
 
   function providerGroupEl(providerId, cells) {
@@ -811,7 +815,7 @@ export function mount(root) {
       m.last ? h("span", { class: "nowrap", text: relTime(m.last.createdAt), title: fmtTime(m.last.createdAt, { seconds: true }) }) : null,
       m.last && m.total ? h("span", { class: "mono nowrap" },
         `· ${t("board.cellCounts", { n: m.total })}`,
-        m.badCount ? [h("span", { text: " · " }), h("span", { class: "brow-bad", text: t("board.cellBadShort", { k: m.badCount }) })] : null) : null);
+        m.badCount ? [h("span", { text: " · " }), h("span", { class: "brow-bad has-help", dataset: { help: t("board.tip.cellBad") }, text: t("board.cellBadShort", { k: m.badCount }) })] : null) : null);
 
     const actsCol = h("div", { class: "brow-actions" },
       iconAction(m.detectHref, "detect", t("board.detect")),

@@ -66,6 +66,7 @@ export function button(label, opts = {}) {
   if (opts.cls) classes.push(opts.cls);
   const el = h("button", {
     type: opts.type || "button", class: classes.join(" "), title: opts.title,
+    dataset: opts.help ? { help: opts.help } : null,
     "aria-label": opts.aria || (label ? null : opts.title), disabled: opts.disabled,
   });
   if (opts.icon) add(el, icon(opts.icon, opts.sm ? 14 : 16));
@@ -80,11 +81,11 @@ export function segmented({ options, value, onChange, label, labelledby, disable
   let current = value;
   // 带 icon 的选项只画图标，名字放进 aria-label 和 title。
   const buttons = options.map((option) => (option.icon
-    ? h("button", { type: "button", class: "seg-opt seg-icon", role: "radio", title: option.title || option.label, "aria-label": option.label,
-      dataset: { value: String(option.value) }, disabled: disabled || option.disabled }, icon(option.icon, 14))
+    ? h("button", { type: "button", class: "seg-opt seg-icon", role: "radio", title: option.help ? null : (option.title || option.label), "aria-label": option.label,
+      dataset: { value: String(option.value), ...(option.help ? { help: option.help } : {}) }, disabled: disabled || option.disabled }, icon(option.icon, 14))
     : h("button", {
-      type: "button", class: "seg-opt", role: "radio", text: option.label, title: option.title,
-      dataset: { value: String(option.value) }, disabled: disabled || option.disabled,
+      type: "button", class: "seg-opt", role: "radio", text: option.label, title: option.help ? null : option.title,
+      dataset: { value: String(option.value), ...(option.help ? { help: option.help } : {}) }, disabled: disabled || option.disabled,
     })));
   const paint = () => {
     buttons.forEach((btn, index) => {
@@ -1046,3 +1047,122 @@ export function verdictBadge(verdict, label) {
 export function statusBadge(status, label) {
   return h("span", { class: "status", dataset: { s: status }, text: label });
 }
+
+/* ───────── 字段说明浮层（data-help） ───────── */
+// 挂在 body / 顶层 dialog 上并用 position: fixed 定位，避免被 overflow: hidden / overflow-x: auto 表格裁切。
+export function helpLabel(text, tip, cls = "") {
+  if (!tip) return h("span", { class: cls || null, text });
+  return h("span", { class: cls ? `has-help ${cls}` : "has-help", dataset: { help: tip }, text });
+}
+
+let helpInited = false;
+function initHelpTips() {
+  if (helpInited || typeof document === "undefined") return;
+  helpInited = true;
+  let tipEl = null;
+  let anchor = null;
+  let timer = 0;
+
+  const ensureEl = () => {
+    if (!tipEl || !tipEl.isConnected) {
+      tipEl = h("div", { class: "help-tip", role: "tooltip", hidden: true });
+      add(document.body, tipEl);
+    }
+    const top = [...document.querySelectorAll("dialog[open]")].pop();
+    const host = top || document.body;
+    if (tipEl.parentNode !== host) add(host, tipEl);
+    return tipEl;
+  };
+
+  const hide = () => {
+    clearTimeout(timer);
+    timer = 0;
+    anchor = null;
+    if (tipEl) {
+      tipEl.classList.remove("is-open");
+      tipEl.hidden = true;
+    }
+  };
+
+  const position = (target, text) => {
+    if (!target || !target.isConnected) {
+      hide();
+      return;
+    }
+    const el = ensureEl();
+    el.textContent = text;
+    el.hidden = false;
+    el.classList.remove("is-open");
+    const rect = target.getBoundingClientRect();
+    const tw = el.offsetWidth;
+    const th = el.offsetHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const pad = 8;
+    const gap = 7;
+    let left = rect.left + (rect.width - tw) / 2;
+    left = Math.max(pad, Math.min(vw - tw - pad, left));
+    let top = rect.bottom + gap;
+    let above = false;
+    if (top + th > vh - pad && rect.top - gap - th >= pad) {
+      top = rect.top - th - gap;
+      above = true;
+    }
+    el.dataset.pos = above ? "top" : "bottom";
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(top)}px`;
+    el.classList.add("is-open");
+  };
+
+  const show = (target, immediate = false) => {
+    const text = target?.dataset?.help;
+    if (!text) return;
+    const alreadyOpen = Boolean(tipEl && !tipEl.hidden);
+    anchor = target;
+    clearTimeout(timer);
+    if (immediate || alreadyOpen) {
+      position(target, text);
+    } else {
+      timer = setTimeout(() => {
+        if (anchor === target) position(target, target.dataset.help || "");
+      }, 140);
+    }
+  };
+
+  const closestHelp = (node) => (node && node.nodeType === 1 ? node.closest("[data-help]") : null);
+
+  document.addEventListener("pointerover", (event) => {
+    if (event.pointerType === "touch") return;
+    const target = closestHelp(event.target);
+    if (!target || !target.dataset.help) return;
+    if (target === anchor) return;
+    show(target, false);
+  });
+
+  document.addEventListener("pointerout", (event) => {
+    if (!anchor) return;
+    const next = closestHelp(event.relatedTarget);
+    if (next === anchor) return;
+    if (next && next.dataset.help) {
+      show(next, true);
+      return;
+    }
+    hide();
+  });
+
+  document.addEventListener("focusin", (event) => {
+    const target = closestHelp(event.target);
+    if (target && target.dataset.help && target.matches(":focus-visible")) show(target, false);
+  });
+  document.addEventListener("focusout", () => {
+    if (anchor) hide();
+  });
+  document.addEventListener("pointerdown", hide, true);
+  document.addEventListener("scroll", hide, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") hide();
+  });
+  window.addEventListener("hashchange", hide);
+}
+
+initHelpTips();
